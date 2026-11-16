@@ -87,3 +87,29 @@ printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"Stop","last_assi
 state = json.load(open(sys.argv[1]))
 assert state["result"] == "Xong.\n**103** test đạt", state["result"]
 print("result kept with line breaks")' "$STATE_FILE"
+
+# Account: Claude reads $CLAUDE_CONFIG_DIR/.claude.json, Codex decodes the id_token in $CODEX_HOME/auth.json.
+export CLAUDE_CONFIG_DIR="$MYNOTCH_AGENTS_DIR/claude-home" CODEX_HOME="$MYNOTCH_AGENTS_DIR/codex-home"
+mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"
+printf '%s\n' '{"oauthAccount":{"emailAddress":"tp@example.com"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+/usr/bin/python3 -c 'import base64, json, sys
+part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+token = ".".join([part({"alg": "none"}), part({"email": "hoang@example.com"}), "sig"])
+json.dump({"tokens": {"id_token": token}}, open(sys.argv[1], "w"))' "$CODEX_HOME/auth.json"
+assert_account() {
+    /usr/bin/python3 -c 'import json, sys
+account = json.load(open(sys.argv[1])).get("account")
+assert account == sys.argv[2], f"account: expected {sys.argv[2]}, got {account}"
+print("account:", account)' "$1" "$2"
+}
+printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"UserPromptSubmit","prompt":"x"}' |
+    /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
+assert_account "$STATE_FILE" tp@example.com
+printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"SessionStart"}' |
+    /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" codex "$$"
+assert_account "$MYNOTCH_AGENTS_DIR/codex-hook-selftest.json" hoang@example.com
+# An unreadable config keeps the account already recorded.
+rm "$CLAUDE_CONFIG_DIR/.claude.json"
+printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"UserPromptSubmit","prompt":"y"}' |
+    /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
+assert_account "$STATE_FILE" tp@example.com

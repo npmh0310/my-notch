@@ -105,7 +105,7 @@ struct NotchRootView: View {
             ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, keepAwake: keepAwake, colorPicker: colorPicker,
                       timer: timer, keyboardLock: keyboardLock, copy: { clipboard.copyText($0) })
         case .agents:
-            AgentsView(tree: dev.agents.tree)
+            AgentsView(tree: dev.agents.tree, accountNames: dev.agents.accountNames)
         case .projects:
             ProjectsView(store: dev.projects, ports: dev.ports, onOpen: onClose)
         case .settings:

@@ -30,6 +30,8 @@ nonisolated struct AgentSession: Identifiable, Hashable, Codable, Sendable {
     var steps: [Step]?
     /// The agent's final reply, once it is done.
     var result: String?
+    /// Login email the agent runs as (Orca gives each account its own config folder).
+    var account: String?
 
     /// What the row shows: the request, or what it is doing when there is none yet.
     var headline: String { prompt ?? detail ?? "Phiên mới" }
@@ -38,6 +40,11 @@ nonisolated struct AgentSession: Identifiable, Hashable, Codable, Sendable {
     var shortModel: String? { model.map { $0.hasPrefix("claude-") ? String($0.dropFirst(7)) : $0 } }
 
     var id: String { "\(agent)-\(session)" }
+
+    /// "tp" for the email the AI tab knows as tp (`names`: email → name), the part before "@" otherwise.
+    static func accountName(_ email: String, names: [String: String]) -> String {
+        names[email] ?? email.split(separator: "@").first.map(String.init) ?? email
+    }
 
     /// "my-madison/ai-smoke3" for an Orca worktree, the folder name otherwise.
     var title: String { worktree.map { "\(project)/\($0)" } ?? project }
@@ -108,6 +115,11 @@ nonisolated struct RepoNode: Identifiable, Hashable, Sendable {
     var main: WorktreeNode { worktrees[0] }
     var children: ArraySlice<WorktreeNode> { worktrees.dropFirst() }
     var sessionCount: Int { worktrees.reduce(0) { $0 + $1.sessions.count } }
+    private var sessions: [AgentSession] { worktrees.flatMap(\.sessions) }
+    /// How many agents are in each state; states without agents are absent.
+    var counts: [AgentSession.State: Int] { sessions.reduce(into: [:]) { $0[$1.state, default: 0] += 1 } }
+    /// Account emails in use, sorted so the row doesn't reshuffle.
+    var accounts: [String] { Set(sessions.compactMap(\.account)).sorted() }
 
     /// Each session goes to the checkout holding its folder (the deepest match, so a subfolder counts);
     /// a folder outside git becomes a repo of its own. Repos without agents are left out.
@@ -145,6 +157,8 @@ final class AgentsStore {
     private(set) var sessions: [AgentSession] = []
     /// `sessions` arranged by repo and checkout, for the Agents tab.
     private(set) var tree: [RepoNode] = []
+    /// Email → the name the AI tab gives that Claude account ("tp", "hoang").
+    private(set) var accountNames: [String: String] = [:]
     /// `git worktree list` per agent folder; [] outside git. Filled once per new folder and on `refreshWorktrees`.
     @ObservationIgnored private var worktreesByCwd: [String: [GitWorktree]] = [:]
     @ObservationIgnored var onUpdate: (() -> Void)?
@@ -160,6 +174,7 @@ final class AgentsStore {
         source.setCancelHandler { close(fd) }
         source.resume()
         self.source = source
+        loadAccountNames()
         refresh()
         onUpdate?() // Even when nothing is there: the first scan is the baseline for notifications.
     }
@@ -188,6 +203,7 @@ final class AgentsStore {
 
     /// Picks up worktrees added or removed since; the Agents tab runs it every 15 s while open.
     func refreshWorktrees() async {
+        loadAccountNames()
         await loadWorktrees(Array(Set(sessions.map(\.cwd))))
     }
 
@@ -199,6 +215,12 @@ final class AgentsStore {
             worktreesByCwd[folder] = result?.succeeded == true ? GitWorktree.parse(porcelain: result?.stdout ?? "") : []
         }
         rebuildTree()
+    }
+
+    private func loadAccountNames() {
+        let pairs = ClaudeAccountDiscovery.discover().compactMap { info in info.email.map { ($0, info.account.name) } }
+        let names = Dictionary(pairs) { first, _ in first }
+        if names != accountNames { accountNames = names }
     }
 
     private func rebuildTree() {

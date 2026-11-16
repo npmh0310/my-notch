@@ -3,8 +3,9 @@ import Testing
 @testable import MyNotch
 
 @Suite struct AgentsTests {
-    private func session(_ id: String, _ state: AgentSession.State, cwd: String = "/w/app", updated: TimeInterval = 0) -> AgentSession {
-        AgentSession(agent: "claude", session: id, cwd: cwd, state: state, pid: 1, orca: false, updated: updated)
+    private func session(_ id: String, _ state: AgentSession.State, cwd: String = "/w/app", updated: TimeInterval = 0,
+                         account: String? = nil) -> AgentSession {
+        AgentSession(agent: "claude", session: id, cwd: cwd, state: state, pid: 1, orca: false, updated: updated, account: account)
     }
 
     @Test func decodesWhatTheHookWrites() throws {
@@ -13,6 +14,24 @@ import Testing
         #expect(decoded.state == .waiting)
         #expect(decoded.id == "claude-abc")
         #expect(decoded.orca)
+        #expect(decoded.account == nil)
+        let withAccount = try JSONDecoder().decode(AgentSession.self, from: Data(json.replacingOccurrences(of: "}", with: #","account":"tp@x.com"}"#).utf8))
+        #expect(withAccount.account == "tp@x.com")
+    }
+
+    @Test func accountNameFromTheAITabElseBeforeTheAt() {
+        let names = ["tp@x.com": "tp"]
+        #expect(AgentSession.accountName("tp@x.com", names: names) == "tp")
+        #expect(AgentSession.accountName("hoang.le@y.com", names: names) == "hoang.le")
+    }
+
+    @Test func repoCountsStatesAndAccounts() {
+        let repo = RepoNode.build(sessions: [
+            session("a", .working, account: "tp@x.com"), session("b", .working, account: "hoang@y.com"),
+            session("c", .waiting, account: "tp@x.com"), session("d", .done),
+        ], worktrees: [])[0]
+        #expect(repo.counts == [.working: 2, .waiting: 1, .done: 1])
+        #expect(repo.accounts == ["hoang@y.com", "tp@x.com"])
     }
 
     @Test func orcaWorktreeShowsRepoAndWorktree() {

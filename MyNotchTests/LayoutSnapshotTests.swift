@@ -100,7 +100,8 @@ nonisolated final class LayoutSnapshotTests: XCTestCase {
         render("toast-stack", width: nil, ToastPill(toast: NotchToast(text: "4. Lỗi delay nút tắt mở màn hình luôn bị chậm", icon: iTerm, badge: "Thêm #4", isAccent: true)).padding(20), radius: 0, clip: false)
         wings("collapsed-8-stack", left: .stack(4), rings: rings)
         wings("collapsed-9-agents", left: .agents(2), rings: rings)
-        func agent(_ id: String, _ state: AgentSession.State, _ cwd: String, _ prompt: String, _ model: String, agent: String = "claude", minutes: Double) -> AgentSession {
+        func agent(_ id: String, _ state: AgentSession.State, _ cwd: String, _ prompt: String, _ model: String, agent: String = "claude",
+                   account: String = "tp@example.com", minutes: Double) -> AgentSession {
             let at = Date.now.timeIntervalSince1970 - minutes * 60
             return AgentSession(agent: agent, session: id, cwd: cwd, state: state, prompt: prompt, pid: 1, orca: true,
                                 updated: at, model: model, steps: [
@@ -108,20 +109,23 @@ nonisolated final class LayoutSnapshotTests: XCTestCase {
                                     .init(tool: "Read", target: "ClaudeMemStore.swift", at: at - 200),
                                     .init(tool: "Edit", target: "NotchRootView.swift", at: at - 120),
                                     .init(tool: "Bash", target: "make test 2>&1 | tail -30", at: at),
-                                ])
+                                ], account: account)
         }
         let repo = "/w/my-notch", orca = "/orca/my-notch"
+        var answered = agent("a", .done, "\(orca)/agents-wing", "NotchWings: chấm cam khi agent chờ duyệt", "claude-opus-5-5", minutes: 11)
+        answered.result = "Đã thêm chấm cam khi có agent chờ duyệt.\n`make test` qua."
         let tree = RepoNode.build(sessions: [
-            agent("a", .done, "\(orca)/agents-wing", "NotchWings: chấm cam khi agent chờ duyệt", "claude-opus-5-5", minutes: 11),
+            answered,
             agent("b", .waiting, "\(orca)/agents-wing", "Chạy make test và báo kết quả ngắn gọn", "claude-opus-5-5", minutes: 7),
-            agent("c", .done, "\(orca)/hook-selftest", "Add agent hook self-test", "gpt-6.1", agent: "codex", minutes: 12),
+            agent("c", .done, "\(orca)/hook-selftest", "Add agent hook self-test", "gpt-6.1", agent: "codex", account: "hoang@example.com", minutes: 12),
             agent("d", .working, "\(orca)/agents-notify", "Thông báo khi agent chờ duyệt hoặc xong", "claude-opus-5-5", minutes: 1),
+            agent("f", .done, "/w/my-madison", "Sửa lỗi đăng nhập", "claude-sonnet-5-5", account: "hoang@example.com", minutes: 30),
         ], worktrees: [[GitWorktree(path: repo, branch: "master", isMain: true)]
             + ["agents-wing", "hook-selftest", "agents-notify"].map { GitWorktree(path: "\(orca)/\($0)", branch: "npmh310/\($0)", isMain: false) }])
-        render("agents-tree", width: NotchLayout.bodyWidth, AgentsView(tree: tree).frame(height: NotchLayout.bodyHeight))
+        render("agents-tree", width: NotchLayout.bodyWidth, AgentsView(tree: tree, accountNames: ["tp@example.com": "tp"]).frame(height: NotchLayout.bodyHeight))
         var finished = agent("e", .done, "\(orca)/agents-notify", "Thông báo khi agent chờ duyệt hoặc xong", "claude-opus-5-5", minutes: 3)
         finished.result = "Đã thêm thông báo macOS khi một agent chuyển sang **chờ duyệt** hoặc **xong**.\n`make test` qua: 103 test đạt, 0 lỗi. Chưa commit."
-        render("agents-done", width: 340, AgentDetailView(session: finished, now: .now).padding(16))
+        render("agents-done", width: 340, AgentActivity(session: finished, now: .now).padding(16))
         render("peek", width: 260, PeekView(image: Self.sampleImage(CGSize(width: 1600, height: 1000)), onOpen: {}, onDismiss: {}))
         let draw = DrawController()
         render("draw-empty", width: NotchLayout.bodyWidth,

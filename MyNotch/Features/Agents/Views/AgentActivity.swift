@@ -11,6 +11,20 @@ extension AgentSession.State {
         }
     }
 
+    /// "chờ" in a project's "● 1 chờ  ● 2 chạy" line.
+    var shortTitle: String {
+        switch self {
+        case .idle: "rảnh"
+        case .working: "chạy"
+        case .waiting: "chờ"
+        case .done: "xong"
+        case .error: "lỗi"
+        }
+    }
+
+    /// Most urgent first, as `AgentSession.ordered` sorts.
+    static let urgency: [Self] = [.waiting, .error, .working, .done, .idle]
+
     var symbol: String {
         switch self {
         case .idle: "circle"
@@ -49,71 +63,53 @@ extension AgentSession.Step {
     var isCommand: Bool { symbol == "terminal" }
 }
 
-/// What one agent is doing: the request, the step it is on (or its answer), and what it did before.
-struct AgentDetailView: View {
+extension AgentSession {
+    /// The newest step is "now" while the agent is still at it; otherwise everything is history.
+    var isBusy: Bool { state == .working || state == .waiting }
+    /// The step in progress (orange when it waits for approval).
+    var currentStep: Step? { isBusy ? steps?.last : nil }
+    /// The final answer once done; for an error, what went wrong.
+    var answer: String? { result ?? (state == .done || state == .error ? detail : nil) }
+}
+
+/// Replies are Markdown; inline marks (bold, `code`) render, line breaks stay.
+func inlineMarkdown(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+}
+
+/// What an agent did under its row in the tree: the steps before the current one, then its full answer.
+struct AgentActivity: View {
     let session: AgentSession
     let now: Date
 
-    private var steps: [AgentSession.Step] { session.steps ?? [] }
-    /// The newest step is "now" while the agent is still at it; otherwise everything is history.
-    private var isBusy: Bool { session.state == .working || session.state == .waiting }
-    private var history: [AgentSession.Step] { Array((isBusy ? steps.dropLast() : steps[...]).reversed()) }
+    private var history: [AgentSession.Step] {
+        let steps = session.steps ?? []
+        return Array((session.isBusy ? steps.dropLast() : steps[...]).reversed())
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.l) {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                HStack(spacing: DS.Space.xs) {
-                    Circle().fill(session.state.color).frame(width: 7, height: 7)
-                    Text("\(session.state.title) · \(session.title)")
-                }
-                .font(DS.Typography.caption)
-                .foregroundStyle(.secondary)
-                Text(session.prompt ?? "Chưa có yêu cầu")
-                    .font(DS.Typography.title)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            current
+        VStack(alignment: .leading, spacing: DS.Space.s) {
             if !history.isEmpty {
-                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                VStack(alignment: .leading, spacing: 0) {
                     GroupLabel(title: "Đã làm", count: history.count)
                     ForEach(Array(history.enumerated()), id: \.offset) { _, step in StepLine(step: step, now: now) }
                 }
             }
-        }
-    }
-
-    /// The step in progress (orange when it waits for approval), or the final answer once done.
-    @ViewBuilder private var current: some View {
-        if isBusy, let step = steps.last {
-            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text(session.state == .waiting ? (session.orca ? "Chờ bạn duyệt trong Orca" : "Chờ bạn duyệt") : "Đang làm")
-                    .font(DS.Typography.caption)
-                    .foregroundStyle(session.state == .waiting ? DS.Palette.warning : .secondary)
-                StepLine(step: step, now: now, isCurrent: true)
+            if let text = session.answer {
+                Text(inlineMarkdown(text))
+                    .font(DS.Typography.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(DS.Space.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+                    .textSelection(.enabled)
             }
-            .padding(DS.Space.m)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
-        } else if let text = session.result ?? (session.state == .done || session.state == .error ? session.detail : nil) {
-            // Replies are Markdown; inline marks (bold, `code`) render, line breaks stay.
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                 ?? AttributedString(text))
-                .font(DS.Typography.body)
-                .lineLimit(12)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(DS.Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
-                .textSelection(.enabled)
-        } else if isBusy {
-            Text("Đang suy nghĩ…").font(DS.Typography.body).foregroundStyle(.secondary)
         }
     }
 }
 
 /// ✎ Login.swift · 3m
-private struct StepLine: View {
+struct StepLine: View {
     let step: AgentSession.Step
     let now: Date
     var isCurrent = false

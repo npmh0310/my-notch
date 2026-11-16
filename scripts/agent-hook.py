@@ -4,6 +4,7 @@
 Usage (from the agent's hook config): /usr/bin/python3 agent-hook.py <claude|codex> "$PPID"
 Reads the hook payload on stdin. Prints nothing and always exits 0, so it never changes what the agent does.
 """
+import base64
 import json
 import os
 import re
@@ -53,6 +54,25 @@ def last_model(payload):
     except OSError:
         return None
     return found[-1].decode("utf-8", "replace") if found else None
+
+
+def account_email(agent):
+    """The signed-in account's email, from the agent's own config dir (Orca gives each account its own)."""
+    try:
+        if agent == "codex":
+            home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+            with open(os.path.join(home, "auth.json")) as file:
+                token = json.load(file)["tokens"]["id_token"]
+            part = token.split(".")[1]
+            email = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("email")
+        else:
+            folder = os.environ.get("CLAUDE_CONFIG_DIR")
+            path = os.path.join(folder, ".claude.json") if folder else os.path.expanduser("~/.claude.json")
+            with open(path) as file:
+                email = json.load(file)["oauthAccount"]["emailAddress"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return str(email) if email else None
 
 
 def update(state, payload, event):
@@ -108,6 +128,8 @@ def main():
         return
     if event in ("SessionStart", "UserPromptSubmit", "Stop") or not state.get("model"):
         state["model"] = last_model(payload) or state.get("model")
+    if event in ("SessionStart", "UserPromptSubmit") or not state.get("account"):
+        state["account"] = account_email(agent) or state.get("account")
     state.update(agent=agent, session=session, cwd=payload.get("cwd") or os.getcwd(), pid=pid,
                  orca=bool(os.environ.get("ORCA_PANE_KEY")), updated=time.time())
     os.makedirs(FOLDER, exist_ok=True)

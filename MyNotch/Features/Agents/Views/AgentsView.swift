@@ -1,59 +1,47 @@
 import SwiftUI
 
-/// Agents tab, laid out like Orca's sidebar: each repo, its main checkout as a card with the
-/// worktrees made from it nested inside, each listing its agents. The picked agent shows on the right.
+/// Agents tab: projects on the left with how many agents are in each state and the accounts they use;
+/// the picked project's tree on the right, laid out like Orca's sidebar (main checkout as a card,
+/// its worktrees nested inside, each listing its agents).
 struct AgentsView: View {
     let tree: [RepoNode]
+    /// Email → account name ("tp"), from the AI tab's Claude accounts.
+    var accountNames: [String: String] = [:]
 
-    @State private var selection: AgentSession.ID?
-    /// Repo and worktree paths the user folded.
+    @State private var selection: RepoNode.ID?
+    /// Worktree paths whose agent list the user folded.
     @State private var collapsed: Set<String> = []
+    /// Agents opened to show their steps and full answer.
+    @State private var expanded: Set<AgentSession.ID> = []
 
-    private var picked: AgentSession? {
-        let all = tree.flatMap(\.worktrees).flatMap(\.sessions)
-        return all.first { $0.id == selection } ?? all.first
+    /// The one picked, else the first with an agent waiting for approval, else the first.
+    private var picked: RepoNode? {
+        tree.first { $0.id == selection } ?? tree.first { $0.counts[.waiting] != nil } ?? tree.first
     }
 
     var body: some View {
-        NotchSplit(listWidth: 340) {
-            if tree.isEmpty {
-                EmptyState(symbol: "terminal", title: "Chưa có agent nào chạy",
-                           message: "Mở Claude Code hoặc Codex (trong Orca hay terminal). Chưa thấy thì chạy “make hooks” trong repo MyNotch rồi mở lại agent.")
-            } else {
-                // Ages ("7m") move on even when no agent writes anything.
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    VStack(alignment: .leading, spacing: DS.Space.m) {
-                        ForEach(tree) { repo in repoSection(repo, now: context.date) }
+        if tree.isEmpty {
+            EmptyState(symbol: "terminal", title: "Chưa có agent nào chạy",
+                       message: "Mở Claude Code hoặc Codex (trong Orca hay terminal). Chưa thấy thì chạy “make hooks” trong repo MyNotch rồi mở lại agent.")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .notchCard()
+        } else {
+            NotchSplit(listWidth: 240) {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    ForEach(tree) { repo in
+                        ProjectRow(repo: repo, accountNames: accountNames, isSelected: repo.id == picked?.id) { selection = repo.id }
                     }
                 }
-            }
-        } detail: {
-            NotchDetail {
-                if let picked {
-                    TimelineView(.periodic(from: .now, by: 30)) { AgentDetailView(session: picked, now: $0.date) }
-                }
-            }
-        }
-    }
-
-    private func repoSection(_ repo: RepoNode, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.xs) {
-            Button { toggle(repo.id) } label: {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "folder").foregroundStyle(.secondary)
-                    Text(repo.name).font(DS.Typography.bodyMedium).lineLimit(1)
-                    Spacer(minLength: DS.Space.xs)
-                    Image(systemName: collapsed.contains(repo.id) ? "chevron.right" : "chevron.down")
-                        .font(.system(size: DS.text(10), weight: .semibold)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, DS.Space.xs)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .clickableCursor()
-            if !collapsed.contains(repo.id) {
-                card(repo.main, childCount: repo.children.count, now: now) {
-                    ForEach(repo.children) { card($0, childCount: 0, now: now) { EmptyView() } }
+            } detail: {
+                NotchDetail {
+                    // Ages ("7m") move on even when no agent writes anything.
+                    if let repo = picked {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            card(repo.main, childCount: repo.children.count, now: context.date) {
+                                ForEach(repo.children) { card($0, childCount: 0, now: context.date) { EmptyView() } }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -61,15 +49,60 @@ struct AgentsView: View {
 
     private func card<Children: View>(_ node: WorktreeNode, childCount: Int, now: Date,
                                       @ViewBuilder children: () -> Children) -> some View {
-        WorktreeCard(node: node, childCount: childCount, now: now, selection: picked?.id,
-                     isCollapsed: collapsed.contains(node.id), onToggle: { toggle(node.id) },
-                     onSelect: { selection = $0 }, children: children)
+        WorktreeCard(node: node, childCount: childCount, now: now, accountNames: accountNames, expanded: expanded,
+                     isCollapsed: collapsed.contains(node.id), onToggle: { toggle(node.id, in: &collapsed) },
+                     onSelect: { toggle($0, in: &expanded) }, children: children)
     }
 
-    private func toggle(_ id: String) {
+    private func toggle(_ id: String, in set: inout Set<String>) {
         withAnimation(.easeOut(duration: 0.15)) {
-            if collapsed.remove(id) == nil { collapsed.insert(id) }
+            if set.remove(id) == nil { set.insert(id) }
         }
+    }
+}
+
+/// my-notch
+/// ● 1 chờ  ● 2 chạy  ● 3 xong
+/// tp · hoang
+private struct ProjectRow: View {
+    let repo: RepoNode
+    let accountNames: [String: String]
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(repo.name).font(DS.Typography.bodyMedium).lineLimit(1)
+                HStack(spacing: DS.Space.s) {
+                    ForEach(AgentSession.State.urgency.filter { repo.counts[$0] != nil }, id: \.self) { state in
+                        HStack(spacing: 4) {
+                            Circle().fill(state.color).frame(width: 6, height: 6)
+                            Text("\(repo.counts[state]!) \(state.shortTitle)").monospacedDigit()
+                        }
+                    }
+                }
+                .font(DS.Typography.caption)
+                .foregroundStyle(.secondary)
+                if !repo.accounts.isEmpty {
+                    Text(repo.accounts.map { AgentSession.accountName($0, names: accountNames) }.joined(separator: " · "))
+                        .font(DS.Typography.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        .help(repo.accounts.joined(separator: "\n"))
+                }
+            }
+            .padding(.horizontal, DS.Space.s)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? DS.Palette.selected : isHovered ? DS.Palette.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .clickableCursor()
+        .onHover { isHovered = $0 }
+        .help(repo.id)
     }
 }
 
@@ -78,7 +111,8 @@ private struct WorktreeCard<Children: View>: View {
     let node: WorktreeNode
     let childCount: Int
     let now: Date
-    let selection: AgentSession.ID?
+    let accountNames: [String: String]
+    let expanded: Set<AgentSession.ID>
     let isCollapsed: Bool
     let onToggle: () -> Void
     let onSelect: (AgentSession.ID) -> Void
@@ -113,7 +147,8 @@ private struct WorktreeCard<Children: View>: View {
                 .clickableCursor()
                 if !isCollapsed {
                     ForEach(node.sessions) { session in
-                        AgentLine(session: session, now: now, isSelected: session.id == selection) { onSelect(session.id) }
+                        AgentLine(session: session, now: now, accountNames: accountNames,
+                                  isExpanded: expanded.contains(session.id)) { onSelect(session.id) }
                     }
                 }
             }
@@ -132,39 +167,72 @@ private struct WorktreeCard<Children: View>: View {
     }
 }
 
-/// ✓ ✳ "Chạy make test…"  opus-5-5  7m
+/// ✓ ✳ "Chạy make test…"  tp  opus-5-5  7m
+///   ▭ make test 2>&1 | tail -30
+/// A click opens its steps and full answer below.
 private struct AgentLine: View {
     let session: AgentSession
     let now: Date
-    let isSelected: Bool
-    let onSelect: () -> Void
+    let accountNames: [String: String]
+    let isExpanded: Bool
+    let onToggle: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: DS.Space.xs) {
-                Image(systemName: session.state.symbol).foregroundStyle(session.state.color).frame(width: 14)
-                Image(systemName: session.agent == "codex" ? "circle.hexagongrid" : "asterisk")
-                    .foregroundStyle(.secondary).frame(width: 12)
-                Text(session.headline).foregroundStyle(.primary).lineLimit(1)
-                Spacer(minLength: DS.Space.xs)
-                if let model = session.shortModel {
-                    Text(model).font(DS.Typography.mono).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Button(action: onToggle) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: DS.Space.xs) {
+                        Image(systemName: session.state.symbol).foregroundStyle(session.state.color).frame(width: 14)
+                        Image(systemName: session.agent == "codex" ? "circle.hexagongrid" : "asterisk")
+                            .foregroundStyle(.secondary).frame(width: 12)
+                        Text(session.headline).foregroundStyle(.primary).lineLimit(1)
+                        Spacer(minLength: DS.Space.xs)
+                        if let email = session.account {
+                            Text(AgentSession.accountName(email, names: accountNames))
+                                .foregroundStyle(.secondary).lineLimit(1).fixedSize().help(email)
+                        }
+                        if let model = session.shortModel {
+                            Text(model).font(DS.Typography.mono).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                        }
+                        Text(RelativeTime.shortDuration(now.timeIntervalSince(session.updatedAt)))
+                            .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                    }
+                    secondLine.padding(.leading, 30)
                 }
-                Text(RelativeTime.shortDuration(now.timeIntervalSince(session.updatedAt)))
-                    .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                .font(DS.Typography.caption)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isExpanded ? DS.Palette.selected : isHovered ? DS.Palette.hover : .clear))
+                .contentShape(Rectangle())
             }
-            .font(DS.Typography.caption)
-            .padding(.horizontal, 6)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelected ? DS.Palette.selected : isHovered ? DS.Palette.hover : .clear))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .clickableCursor()
+            .onHover { isHovered = $0 }
+            .help(session.detail ?? session.headline)
+            if isExpanded {
+                AgentActivity(session: session, now: now).padding(.leading, 24)
+            }
         }
-        .buttonStyle(.plain)
-        .clickableCursor()
-        .onHover { isHovered = $0 }
-        .help(session.detail ?? session.headline)
+    }
+
+    /// The step it is on (orange while it waits for approval), or the first line of its answer.
+    @ViewBuilder private var secondLine: some View {
+        if let step = session.currentStep {
+            HStack(spacing: DS.Space.xs) {
+                Image(systemName: step.symbol).frame(width: 12)
+                Text(step.target ?? step.tool)
+                    .font(step.isCommand ? DS.Typography.monoSmall : DS.Typography.caption)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .foregroundStyle(session.state == .waiting ? DS.Palette.warning : .secondary)
+        } else if let answer = session.answer, !isExpanded {
+            Text(inlineMarkdown(answer.split(separator: "\n").first.map(String.init) ?? answer))
+                .foregroundStyle(.secondary).lineLimit(1)
+        } else if session.isBusy {
+            Text("Đang suy nghĩ…").foregroundStyle(.secondary)
+        }
     }
 }
