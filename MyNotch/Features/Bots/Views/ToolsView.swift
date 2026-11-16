@@ -5,7 +5,6 @@ import SwiftUI
 struct ToolsView: View {
     let claudeMem: ClaudeMemStore
     let bots: BotsStore
-    let agents: AgentsStore
     let keepAwake: KeepAwake
     let colorPicker: ColorPickerTool
     let timer: TimerTool
@@ -16,7 +15,6 @@ struct ToolsView: View {
         case timer, keepAwake, colorPicker, keyboardLock
         case claudeMem
         case bot(Bot.ID)
-        case agent(AgentSession.ID)
     }
 
     @State private var detail: Detail?
@@ -36,8 +34,6 @@ struct ToolsView: View {
                 case .claudeMem: ClaudeMemView(store: claudeMem)
                 case .bot(let id):
                     if let bot = Bot.all.first(where: { $0.id == id }) { BotDetailView(store: bots, bot: bot) }
-                case .agent(let id):
-                    if let session = agents.sessions.first(where: { $0.id == id }) { AgentDetailView(session: session) }
                 }
             }
         }
@@ -45,17 +41,6 @@ struct ToolsView: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            // Live status from the agent hooks (scripts/install-agent-hooks.py); first, since it changes most.
-            if !agents.sessions.isEmpty {
-                GroupLabel(title: "Agents")
-                VStack(spacing: DS.Space.xxs) {
-                    ForEach(agents.sessions) { session in
-                        BackgroundRow(color: session.state.color, title: session.title, status: session.state.title,
-                                      isSelected: picked == .agent(session.id)) { detail = .agent(session.id) }
-                    }
-                }
-                .padding(.bottom, DS.Space.s)
-            }
             GroupLabel(title: "Công cụ nhanh")
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Grid(horizontalSpacing: DS.Space.s, verticalSpacing: DS.Space.s) {

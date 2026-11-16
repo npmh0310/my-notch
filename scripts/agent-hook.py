@@ -6,6 +6,7 @@ Reads the hook payload on stdin. Prints nothing and always exits 0, so it never 
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -17,8 +18,8 @@ def short(text, limit=160):
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def tool_summary(name, args):
-    """'Edit · NotchModel.swift', 'Bash · make test'."""
+def tool_target(args):
+    """What a tool call acts on: a file name, a command, a pattern."""
     args = args if isinstance(args, dict) else {}
     target = args.get("file_path") or args.get("path") or args.get("notebook_path")
     if target:
@@ -28,16 +29,42 @@ def tool_summary(name, args):
         if isinstance(command, list):
             command = " ".join(map(str, command))
         target = command or args.get("pattern") or args.get("description") or args.get("url") or args.get("query")
+    return short(target, 120) or None
+
+
+def tool_summary(name, args):
+    """'Edit · NotchModel.swift', 'Bash · make test'."""
+    target = tool_target(args)
     return short(f"{name} · {target}" if target else name, 120)
+
+
+def last_model(payload):
+    """Codex sends `model`; Claude doesn't, so take the newest one in the tail of its transcript."""
+    if payload.get("model"):
+        return str(payload["model"])
+    path = payload.get("transcript_path")
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - 65536))
+            found = re.findall(rb'"model"\s*:\s*"([^"<][^"]*)"', file.read())
+    except OSError:
+        return None
+    return found[-1].decode("utf-8", "replace") if found else None
 
 
 def update(state, payload, event):
     if event == "SessionStart":
         state.update(state="idle", detail="Mới mở phiên")
     elif event == "UserPromptSubmit":
-        state.update(state="working", detail="Đang suy nghĩ…", prompt=short(payload.get("prompt"), 300))
+        state.update(state="working", detail="Đang suy nghĩ…", prompt=short(payload.get("prompt"), 300), steps=[], result=None)
     elif event == "PreToolUse":
-        state.update(state="working", detail=tool_summary(payload.get("tool_name", "Tool"), payload.get("tool_input")))
+        name, args = payload.get("tool_name", "Tool"), payload.get("tool_input")
+        step = {"tool": name, "target": tool_target(args), "at": time.time()}
+        # The last 40 tool calls of this request: what MyNotch lists as "what it did".
+        state.update(state="working", detail=tool_summary(name, args), steps=(state.get("steps") or [])[-39:] + [step])
     elif event == "PostToolUse":
         # After a permission prompt is answered, this is the first sign the agent moved on.
         state["state"] = "working"
@@ -50,7 +77,8 @@ def update(state, payload, event):
         else:
             return False
     elif event == "Stop":
-        state.update(state="done", detail=short(payload.get("last_assistant_message")) or "Xong lượt, chờ yêu cầu mới")
+        message = str(payload.get("last_assistant_message") or "").strip()
+        state.update(state="done", detail=short(message) or "Xong lượt, chờ yêu cầu mới", result=message[:1200] or None)
     elif event == "StopFailure":
         state.update(state="error", detail=short(payload.get("error") or payload.get("message")) or "Dừng vì lỗi")
     else:
@@ -78,6 +106,8 @@ def main():
         state = {}
     if not update(state, payload, event):
         return
+    if event in ("SessionStart", "UserPromptSubmit", "Stop") or not state.get("model"):
+        state["model"] = last_model(payload) or state.get("model")
     state.update(agent=agent, session=session, cwd=payload.get("cwd") or os.getcwd(), pid=pid,
                  orca=bool(os.environ.get("ORCA_PANE_KEY")), updated=time.time())
     os.makedirs(FOLDER, exist_ok=True)

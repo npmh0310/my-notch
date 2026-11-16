@@ -102,8 +102,10 @@ struct NotchRootView: View {
         case .ai:
             AIUsageView(store: dev.aiUsage)
         case .tools:
-            ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, agents: dev.agents, keepAwake: keepAwake, colorPicker: colorPicker,
+            ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, keepAwake: keepAwake, colorPicker: colorPicker,
                       timer: timer, keyboardLock: keyboardLock, copy: { clipboard.copyText($0) })
+        case .agents:
+            AgentsView(tree: dev.agents.tree)
         case .projects:
             ProjectsView(store: dev.projects, ports: dev.ports, onOpen: onClose)
         case .settings:
@@ -122,7 +124,7 @@ struct NotchRootView: View {
     /// Commands of the current tab, above ⚙︎ at the foot of the rail.
     @ViewBuilder private var tabActions: some View {
         switch model.tab {
-        case .media, .settings, .shelf, .clipboard, .notes:
+        case .media, .settings, .shelf, .clipboard, .notes, .agents:
             EmptyView()
         case .draw:
             EmptyView()
@@ -174,6 +176,8 @@ private struct CollapsedNotch: View {
     private func left(now: Date) -> NotchWings.Left? {
         if pasteStack.isOn { return .stack(pasteStack.clips.count) }
         if timer.isActive { return .timer(TimerTool.format(timer.shown(at: now)), running: timer.isRunning) }
+        let waiting = dev.agents.sessions.count { $0.state == .waiting }
+        if waiting > 0 { return .agents(waiting) }
         if showMeeting, let text = meetings.next.flatMap({ MeetingTime.wing($0, now: now) }) { return .meeting(text) }
         if showDownloads, let download = downloads.headline { return .download(download.fraction) }
         if showMusic, spotify.track?.isPlaying == true { return .music(spotify.artwork) }
@@ -196,6 +200,8 @@ struct NotchWings: View {
         /// Copy liên tục is on: how many copies wait for the one paste.
         case stack(Int)
         case timer(String, running: Bool)
+        /// Agents waiting for you to approve something.
+        case agents(Int)
     }
 
     let notchSize: CGSize
@@ -261,6 +267,13 @@ struct NotchWings: View {
                     .foregroundStyle(NotchLayout.Ink.muted)
             }
             .help("\(count) dev server đang chạy")
+        case .agents(let count):
+            HStack(spacing: 5) {
+                Circle().fill(DS.Palette.warning).frame(width: 6, height: 6)
+                Text("\(count)").font(.system(size: DS.text(11), weight: .semibold).monospacedDigit())
+                    .foregroundStyle(DS.Palette.warning)
+            }
+            .help("\(count) agent đang chờ duyệt")
         case nil:
             EmptyView()
         }

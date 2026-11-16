@@ -97,7 +97,7 @@ struct SettingsView: View {
             ForEach(NotchTab.allCases) { tab in
                 SettingRow(title: "Mở \(tab.title)") { KeyboardShortcuts.Recorder(for: .openTab(tab)) }
             }
-            Note("Bấm vào ô rồi gõ tổ hợp phím, ✕ để bỏ; bấm lại khi đang ở tab đó thì đóng. Khi tai thỏ đang mở: ⌘1–⌘9 chuyển tab, ⌃Tab tab kế, Esc đóng, ⌘, Cài đặt. Ghi chú: ⌘N. Clipboard: ↑ ↓ ↩, ⌘ + bấm chọn nhiều. Vẽ: ⌥1–⌥6 đổi công cụ.")
+            Note("Bấm vào ô rồi gõ tổ hợp phím, ✕ để bỏ; bấm lại khi đang ở tab đó thì đóng. Khi tai thỏ đang mở: ⌘1–⌘9, ⌘0 chuyển tab, ⌃Tab tab kế, Esc đóng, ⌘, Cài đặt. Ghi chú: ⌘N. Clipboard: ↑ ↓ ↩, ⌘ + bấm chọn nhiều. Vẽ: ⌥1–⌥6 đổi công cụ.")
         }
     }
 

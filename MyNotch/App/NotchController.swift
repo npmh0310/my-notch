@@ -153,11 +153,12 @@ final class NotchController {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    /// ⌘1–⌘6 or ⌃1–⌃6: that tab. ⌃Tab / ⌃⇧Tab: next / previous. False when the key isn't one of these.
+    /// ⌘1–⌘9, ⌘0 or ⌃1–⌃0: that tab. ⌃Tab / ⌃⇧Tab: next / previous. False when the key isn't one of these.
     private func switchTab(flags: NSEvent.ModifierFlags, keyCode: UInt16, digit: Int?) -> Bool {
         let tabs = NotchTab.bar
-        if flags == .command || flags == .control, let digit, tabs.indices.contains(digit - 1) {
-            withAnimation(.easeOut(duration: 0.15)) { model.tab = tabs[digit - 1] }
+        // ⌘0 is the tenth tab.
+        if flags == .command || flags == .control, let index = digit.map({ $0 == 0 ? 9 : $0 - 1 }), tabs.indices.contains(index) {
+            withAnimation(.easeOut(duration: 0.15)) { model.tab = tabs[index] }
             return true
         }
         guard keyCode == 48, flags == .control || flags == [.control, .shift] else { return false } // Tab

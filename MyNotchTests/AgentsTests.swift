@@ -18,6 +18,9 @@ import Testing
     @Test func orcaWorktreeShowsRepoAndWorktree() {
         #expect(session("a", .idle, cwd: "/Users/me/orca/workspaces/my-madison/ai-smoke3").title == "my-madison/ai-smoke3")
         #expect(session("a", .idle, cwd: "/Users/me/workspace/my-notch").title == "my-notch")
+        let orca = session("a", .idle, cwd: "/Users/me/orca/workspaces/my-notch/agents-wing")
+        #expect(orca.project == "my-notch" && orca.worktree == "agents-wing")
+        #expect(session("a", .idle, cwd: "/Users/me/workspace/my-notch").worktree == nil)
     }
 
     @Test func waitingFirstThenNewest() {
@@ -26,5 +29,50 @@ import Testing
             session("new", .working, updated: 5), session("ask", .waiting, updated: 0),
         ])
         #expect(ordered.map(\.session) == ["ask", "new", "old", "done"])
+    }
+
+    private static let porcelain = """
+        worktree /w/my-notch
+        HEAD aa11
+        branch refs/heads/master
+
+        worktree /orca/my-notch/agents-wing
+        HEAD aa11
+        branch refs/heads/npmh310/agents-wing
+
+        worktree /orca/my-notch/detached
+        HEAD bb22
+        detached
+
+        """
+
+    @Test func parsesWorktreeList() {
+        let list = GitWorktree.parse(porcelain: Self.porcelain)
+        #expect(list.map(\.path) == ["/w/my-notch", "/orca/my-notch/agents-wing", "/orca/my-notch/detached"])
+        #expect(list.map(\.branch) == ["master", "npmh310/agents-wing", nil])
+        #expect(list.map(\.isMain) == [true, false, false])
+    }
+
+    @Test func treePutsAgentsInTheirCheckout() {
+        let worktrees = GitWorktree.parse(porcelain: Self.porcelain)
+        let tree = RepoNode.build(sessions: [
+            session("sub", .working, cwd: "/orca/my-notch/agents-wing/MyNotch"),
+            session("wait", .waiting, cwd: "/orca/my-notch/agents-wing"),
+            session("home", .done, cwd: "/Users/me"),
+        ], worktrees: [worktrees, worktrees])
+        #expect(tree.map(\.name) == ["me", "my-notch"])
+        let repo = tree[1]
+        #expect(repo.worktrees.map(\.name) == ["my-notch", "agents-wing", "detached"])
+        #expect(repo.worktrees[1].sessions.map(\.session) == ["wait", "sub"])
+        #expect(repo.worktrees[1].state == .waiting)
+        #expect(repo.main.sessions.isEmpty && repo.main.state == nil)
+        #expect(tree[0].main.branch == nil)
+    }
+
+    @Test func arrivalsOnlyOnChangeToWaitingOrDone() {
+        let previous: [String: AgentSession.State] = ["claude-a": .working, "claude-b": .waiting, "claude-c": .working]
+        let now = [session("a", .waiting), session("b", .waiting), session("c", .error), session("d", .done)]
+        // a just started waiting, d is new and done; b was already waiting, c is not waiting/done.
+        #expect(AgentSession.arrivals(from: previous, to: now).map(\.session) == ["a", "d"])
     }
 }

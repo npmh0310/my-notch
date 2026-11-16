@@ -4,13 +4,14 @@ import Observation
 
 /// Everyday tabs first, then the dev ones (Projects, Ports, AI) below a divider in the rail.
 nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializable {
-    case media, clipboard, notes, shelf, draw, tools, projects, ports, ai
+    case media, clipboard, notes, shelf, draw, tools, projects, ports, ai, agents
     /// Reached from ⚙︎, not shown in the tab bar.
     case settings
 
     var id: Self { self }
 
-    static let bar: [NotchTab] = [.media, .clipboard, .notes, .shelf, .draw, .tools, .projects, .ports, .ai]
+    /// Agents is last so the older tabs keep their ⌘ numbers; it takes ⌘0.
+    static let bar: [NotchTab] = [.media, .clipboard, .notes, .shelf, .draw, .tools, .projects, .ports, .ai, .agents]
     /// The rail draws a divider above this one.
     static let firstDevTab: NotchTab = .projects
 
@@ -25,6 +26,7 @@ nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializ
         case .ai: "AI"
         case .tools: "Tools"
         case .projects: "Projects"
+        case .agents: "Agents"
         case .settings: "Cài đặt"
         }
     }
@@ -40,6 +42,7 @@ nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializ
         case .ai: "sparkles"
         case .tools: "wrench.and.screwdriver"
         case .projects: "folder"
+        case .agents: "terminal"
         case .settings: "gearshape"
         }
     }

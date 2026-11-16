@@ -83,9 +83,9 @@ private struct RailButton: View {
             Image(systemName: tab.symbol)
                 .font(.system(size: DS.text(14), weight: .medium))
                 .foregroundStyle(isSelected ? Color.white : isHovered ? Color.white.opacity(0.85) : NotchLayout.Ink.muted)
-                // 9 tabs + divider + ↻ + ⚙︎ must fit in bodyHeight (420) with room to spare,
+                // 10 tabs + divider + ↻ + ⚙︎ must fit in bodyHeight (420) with room to spare,
                 // or the column overflows and shifts when a tab with ↻ is picked.
-                .frame(width: 34, height: 32)
+                .frame(width: 34, height: 28)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(isSelected ? NotchLayout.Ink.selected : isHovered ? NotchLayout.Ink.hover : .clear))
                 .contentShape(Rectangle())
@@ -94,7 +94,7 @@ private struct RailButton: View {
         .clickableCursor()
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.15), value: isSelected)
-        .help("\(tab.title) · ⌘\(shortcut)")
+        .help("\(tab.title) · ⌘\(shortcut % 10)")
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

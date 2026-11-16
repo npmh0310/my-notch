@@ -31,6 +31,7 @@ final class AppState {
     init() {
         aiUsage.onUpdate = { [weak self] in self?.usageDidUpdate() }
         claudeMem.onUpdate = { [weak self] in self?.claudeMemDidUpdate() }
+        agents.onUpdate = { [weak self] in self?.agentsDidUpdate() }
         // DeepSeek only shows up while claude-mem runs on it, so its balance is claude-mem's.
         claudeMem.outOfCredit = { [aiUsage] in
             aiUsage.snapshots[DeepSeekUsageClient.account.id]?.balance.map { !$0.isAvailable } ?? false
@@ -64,8 +65,9 @@ final class AppState {
         let jobs: [(Bool) async -> Void] = switch tab {
         case .ports: [{ [ports] _ in await ports.refresh() }]
         case .ai: [{ [aiUsage] force in await aiUsage.refresh(force: force) }]
-        case .tools: [{ [claudeMem] _ in await claudeMem.refresh() }, { [bots] _ in await bots.refresh() },
-                       { [agents] _ in agents.refresh() }]
+        case .tools: [{ [claudeMem] _ in await claudeMem.refresh() }, { [bots] _ in await bots.refresh() }]
+        // States arrive through the folder watch; this drops agents that quit silently and rereads worktrees.
+        case .agents: [{ [agents] _ in agents.refresh(); await agents.refreshWorktrees() }]
         case .projects: [{ [projects] _ in await projects.refresh() }, { [ports] _ in await ports.refresh() }]
         default: []
         }
@@ -174,6 +176,24 @@ final class AppState {
     }
 
     private static let claudeMemStatusKey = "claudeMemLastStatus"
+
+    // MARK: - Agents
+
+    /// nil until the first scan, so sessions already waiting or done at launch stay quiet.
+    @ObservationIgnored private var agentStates: [String: AgentSession.State]?
+
+    /// Notifies once each time a session becomes waiting or done.
+    private func agentsDidUpdate() {
+        let sessions = agents.sessions
+        if let previous = agentStates {
+            for session in AgentSession.arrivals(from: previous, to: sessions) {
+                let who = session.agent.capitalized
+                let title = session.state == .waiting ? "\(who) needs you · \(session.title)" : "\(who) finished · \(session.title)"
+                Notifier.post(id: "agent|\(session.id)", title: title, body: session.detail ?? session.prompt ?? "")
+            }
+        }
+        agentStates = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { $1 })
+    }
 
     // MARK: - Menu bar
 
