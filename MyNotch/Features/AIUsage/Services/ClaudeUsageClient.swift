@@ -3,17 +3,31 @@ import Foundation
 nonisolated enum UsageError: LocalizedError, Sendable {
     case noCredential
     case tokenExpired
+    /// The stored token is past its expiry date: known without a request.
+    case tokenExpiredLocally
     case rateLimited
     case http(Int)
     case badResponse
+    /// The app that serves the numbers (Antigravity IDE) is closed.
+    case appNotRunning
+
+    /// Found on this Mac without a request, so it is retried every tick: the account
+    /// updates as soon as the user logs in again or opens the app.
+    var isLocal: Bool {
+        switch self {
+        case .noCredential, .tokenExpiredLocally, .appNotRunning: true
+        default: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
         case .noCredential: "Not logged in"
-        case .tokenExpired: "Login expired"
+        case .tokenExpired, .tokenExpiredLocally: "Login expired"
         case .rateLimited: "Rate limited, retrying later"
         case .http(let code): "Usage request failed (HTTP \(code))"
         case .badResponse: "Unexpected usage response"
+        case .appNotRunning: "Antigravity IDE is closed. Open it to update the numbers (the agy CLI alone does not expose them)."
         }
     }
 }
@@ -28,7 +42,7 @@ nonisolated enum ClaudeUsageClient {
 
     static func fetch(_ info: ClaudeAccountInfo) async throws -> UsageSnapshot {
         let credential = try await readCredential(service: info.keychainService)
-        if let expiresAt = credential.expiresAt, expiresAt < .now { throw UsageError.tokenExpired }
+        if let expiresAt = credential.expiresAt, expiresAt < .now { throw UsageError.tokenExpiredLocally }
 
         var request = URLRequest(url: endpoint, timeoutInterval: 10)
         request.setValue("Bearer \(credential.accessToken)", forHTTPHeaderField: "Authorization")

@@ -22,7 +22,7 @@ nonisolated struct AgentSession: Identifiable, Hashable, Codable, Sendable {
     var prompt: String?
     var pid: Int32
     /// Started in an Orca pane.
-    var orca: Bool
+    var orca: Bool?
     var updated: TimeInterval
     /// "claude-opus-5-5", "gpt-6.1"; missing in files from before the hook recorded it.
     var model: String?
@@ -32,6 +32,10 @@ nonisolated struct AgentSession: Identifiable, Hashable, Codable, Sendable {
     var result: String?
     /// Login email the agent runs as (Orca gives each account its own config folder).
     var account: String?
+    /// ai-worker task kind ("impl"); nil outside ai-worker.
+    var kind: String?
+    /// ai-worker dispatch id; nil outside ai-worker.
+    var dispatch: String?
 
     /// What the row shows: the request, or what it is doing when there is none yet.
     var headline: String { prompt ?? detail ?? "Phiên mới" }
@@ -46,17 +50,22 @@ nonisolated struct AgentSession: Identifiable, Hashable, Codable, Sendable {
         names[email] ?? email.split(separator: "@").first.map(String.init) ?? email
     }
 
-    /// "my-madison/ai-smoke3" for an Orca worktree, the folder name otherwise.
+    /// "my-madison/ai-smoke3" for an Orca or ai-worker worktree, the folder name otherwise.
     var title: String { worktree.map { "\(project)/\($0)" } ?? project }
 
-    /// The repo: "my-madison" for ~/orca/workspaces/my-madison/ai-smoke3, the folder name otherwise.
-    var project: String { orcaParts?.project ?? cwd.split(separator: "/").last.map(String.init) ?? cwd }
+    /// The repo: "my-madison" for ~/orca/workspaces/my-madison/ai-smoke3 or, for an ai-worker session,
+    /// <parent>/my-madison.wt/ai-smoke3; the folder name otherwise.
+    var project: String { worktreeParts?.project ?? cwd.split(separator: "/").last.map(String.init) ?? cwd }
 
-    /// The Orca worktree ("ai-smoke3"); nil when the agent runs in the repo folder itself.
-    var worktree: String? { orcaParts?.worktree }
+    /// The Orca or ai-worker worktree ("ai-smoke3"); nil when the agent runs in the repo folder itself.
+    var worktree: String? { worktreeParts?.worktree }
 
-    private var orcaParts: (project: String, worktree: String)? {
+    private var worktreeParts: (project: String, worktree: String)? {
         let parts = cwd.split(separator: "/")
+        // ai-worker: <parent>/<repo>.wt/<slug>[/subfolder]; needs a dispatch, as a plain repo may sit under "x.wt".
+        if dispatch != nil, let index = parts.lastIndex(where: { $0.hasSuffix(".wt") && $0.count > 3 }), parts.count > index + 1 {
+            return (String(parts[index].dropLast(3)), String(parts[index + 1]))
+        }
         guard let index = parts.firstIndex(of: "workspaces"), index > 0, parts[index - 1] == "orca", parts.count > index + 2 else { return nil }
         return (String(parts[index + 1]), parts[(index + 2)...].joined(separator: "/"))
     }

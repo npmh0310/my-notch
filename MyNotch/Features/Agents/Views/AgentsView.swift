@@ -22,7 +22,7 @@ struct AgentsView: View {
     var body: some View {
         if tree.isEmpty {
             EmptyState(symbol: "terminal", title: "Chưa có agent nào chạy",
-                       message: "Mở Claude Code hoặc Codex (trong Orca hay terminal). Chưa thấy thì chạy “make hooks” trong repo MyNotch rồi mở lại agent.")
+                       message: "Mở Claude Code hoặc Codex (trong terminal hoặc qua ai-worker). Chưa thấy thì chạy “make hooks” trong repo MyNotch rồi mở lại agent.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .notchCard()
         } else {

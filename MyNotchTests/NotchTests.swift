@@ -81,6 +81,11 @@ struct YouTubeParseTests {
         #expect(YouTubeStore.pick(Array(tabs.prefix(1)))?.track.title == "Paused one")
     }
 
+    @Test func readsOsascriptErrorNumber() {
+        #expect(YouTubeStore.errorNumber("0:12: execution error: Not authorized to send Apple events to Google Chrome. (-1743)\n") == -1743)
+        #expect(YouTubeStore.errorNumber("no number here") == nil)
+    }
+
     @Test func youTubeShowsWhenPlayingOrSpotifyIsEmpty() {
         let track = { (playing: Bool) in
             SpotifyStore.Track(id: "", title: "t", artist: "", album: "", duration: 1, isPlaying: playing, position: 0, positionDate: .now)
@@ -235,6 +240,17 @@ struct NotesStoreTests {
         #expect(NotesStore.title(of: "  \n") == "Ghi chú trống")
     }
 
+    @Test func attachedImageIsLinkedAndFound() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = NotesStore(folder: folder)
+        let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }
+        let link = try store.attach(image)
+        #expect(!link.contains(" "))
+        #expect(store.images(in: "a\n\(link)\n![x](assets/gone.png)").count == 1)
+        #expect(NotesStore.imagePaths(in: "![](assets/a.png) ![b](https://x/y.png)") == ["assets/a.png"])
+    }
+
     @Test func appleNotesBodyEscapesAndKeepsLines() {
         #expect(NotesStore.appleNotesBody("a<b\n\nc") == "<div>a&lt;b</div><div><br></div><div>c</div>")
     }
@@ -332,5 +348,31 @@ struct ShelfFileActionsTests {
         let target = dir.appendingPathComponent("out.pdf")
         try ShelfStore.mergePDFs([try pdf("one.pdf", pages: 2), try pdf("two.pdf", pages: 3)], into: target)
         #expect(PDFDocument(url: target)?.pageCount == 5)
+    }
+}
+
+struct AntigravityUsageTests {
+    @Test func findsHubServerInProcessList() {
+        let ps = "/usr/bin/login\n/x/agy --hub --hub-port=53123 --app_data_dir=antigravity --csrf_token=abc-123 --foo\n"
+        #expect(AntigravityUsageClient.server(in: ps)?.port == 53123)
+        #expect(AntigravityUsageClient.server(in: ps)?.token == "abc-123")
+        #expect(AntigravityUsageClient.server(in: "/x/agy --print hi") == nil)
+    }
+
+    @Test func parsesModelQuotas() throws {
+        let json = """
+        {"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
+          {"label":"Gemini 3.8 Flash","quotaInfo":{"remainingFraction":0.75,"resetTime":"2026-11-17T12:00:00Z"}},
+          {"label":"Claude Opus 4.6","quotaInfo":{"resetTime":"2026-11-17T12:00:00.123Z"}},
+          {"label":"Gemini 3.8 Flash","quotaInfo":{"remainingFraction":0.1}},
+          {"label":"No quota"}]}},
+         "planInfo":{"planName":"Pro"}}
+        """
+        let snapshot = try AntigravityUsageClient.parse(Data(json.utf8))
+        #expect(snapshot.plan == "Pro")
+        #expect(snapshot.windows.map(\.title) == ["Gemini 3.8 Flash", "Claude Opus 4.6"])
+        #expect(abs(snapshot.windows[0].used - 0.25) < 1e-9)
+        #expect(snapshot.windows[1].used == 1)
+        #expect(snapshot.windows.allSatisfy { $0.resetsAt != nil })
     }
 }

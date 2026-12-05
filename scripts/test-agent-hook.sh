@@ -113,3 +113,60 @@ rm "$CLAUDE_CONFIG_DIR/.claude.json"
 printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"UserPromptSubmit","prompt":"y"}' |
     /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
 assert_account "$STATE_FILE" tp@example.com
+
+# ai-worker passes the task kind and dispatch id through the environment; null without it.
+assert_worker() {
+    /usr/bin/python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+got = [state.get("kind") or "", state.get("dispatch") or ""]
+assert got == sys.argv[2:], f"worker: expected {sys.argv[2:]}, got {got}"
+print("worker:", got)' "$STATE_FILE" "$1" "$2"
+}
+printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"SessionStart"}' |
+    AI_KIND=impl AI_DISPATCH=w1 /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
+assert_worker impl w1
+printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"SessionStart"}' |
+    env -u AI_KIND -u AI_DISPATCH /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
+assert_worker "" ""
+
+# Installer, with HOME inside the temp dir so the real one is never touched.
+FAKE="$MYNOTCH_AGENTS_DIR/install"
+mkdir -p "$FAKE/.codex-x" "$FAKE/.codex"
+printf '%s\n' '[hooks.state."k"]' 'trusted_hash = "abc"' > "$FAKE/.codex-x/config.toml"
+cp "$FAKE/.codex-x/config.toml" "$FAKE/original.toml"
+printf '%s\n' '[features]' 'hooks = false' 'other = true' > "$FAKE/.codex/config.toml"
+install_hooks() {
+    HOME="$FAKE" /usr/bin/python3 "$SCRIPT_DIR/install-agent-hooks.py" "$FAKE/.claude-x" "$FAKE/.codex-x" "$@" >/dev/null
+}
+assert_installed() {
+    /usr/bin/python3 - "$FAKE" "$1" <<'PY'
+import json
+import sys
+
+fake, count = sys.argv[1], int(sys.argv[2])
+for name in (".codex-x/hooks.json", ".claude-x/settings.json"):
+    with open(fake + "/" + name) as file:
+        groups = json.load(file)["hooks"].get("Stop", [])
+    commands = [hook["command"] for group in groups for hook in group["hooks"]]
+    assert sum("MyNotch/agent-hook.py" in c for c in commands) == count, (name, commands)
+original = open(fake + "/original.toml").read()
+assert open(fake + "/.codex-x/config.toml").read() == original + "\n[features]\nhooks = true\n"
+assert open(fake + "/.codex-x/config.toml.mynotch-backup").read() == original
+assert open(fake + "/.codex/config.toml").read() == "[features]\nhooks = true\nother = true\n"
+print("installer entries per file:", count)
+PY
+}
+install_hooks
+assert_installed 1
+install_hooks
+assert_installed 1
+install_hooks --remove
+assert_installed 0
+printf '%s\n' '[features]' 'other = true' > "$FAKE/.codex/config.toml"
+install_hooks
+assert_installed 1
+echo "installer adds hooks to an existing [features]"
+printf '%s\n' '["features"]' '"hooks" = false # default = false' > "$FAKE/.codex/config.toml"
+install_hooks
+printf '%s\n' '["features"]' '"hooks" = true # default = false' | diff - "$FAKE/.codex/config.toml"
+echo "installer handles quoted keys and keeps comments"

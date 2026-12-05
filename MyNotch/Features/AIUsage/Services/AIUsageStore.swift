@@ -11,8 +11,8 @@ final class AIUsageStore {
     /// Why the latest fetch failed. The last good snapshot (if any) is still shown.
     private(set) var errors: [AIAccount.ID: UsageError] = [:]
     private(set) var hasLoaded = false
-    /// Who used each Codex window, by window title.
-    private(set) var codexAttribution: [UsageWindow.ID: QuotaAttribution] = [:]
+    /// Who used each Codex window, by account and window title.
+    private(set) var codexAttribution: [AIAccount.ID: [UsageWindow.ID: QuotaAttribution]] = [:]
     /// claude-mem's DeepSeek observations and the spend seen in the balance.
     private(set) var deepSeekActivity: PrepaidActivity?
 
@@ -25,7 +25,7 @@ final class AIUsageStore {
     @ObservationIgnored private var inFlight: Task<Void, Never>?
     @ObservationIgnored private let cache = UsageCache()
     @ObservationIgnored private let history = UsageHistory()
-    @ObservationIgnored private let codexLog = CodexQuotaLog()
+    @ObservationIgnored private var codexLogs: [AIAccount.ID: CodexQuotaLog] = [:]
     @ObservationIgnored private let balanceLog = BalanceLog()
 
     init() {
@@ -37,6 +37,11 @@ final class AIUsageStore {
     /// Where a window is heading at the recent rate of use. Nil until there is enough history.
     func pace(for account: AIAccount, window: UsageWindow) -> UsagePace? {
         history.pace(accountID: account.id, window: window)
+    }
+
+    /// When the account last used quota, from the usage history. Nil if never seen going up.
+    func lastUsed(_ account: AIAccount) -> Date? {
+        history.lastUsed(accountID: account.id)
     }
 
     func refresh(force: Bool = false) async {
@@ -53,10 +58,12 @@ final class AIUsageStore {
 
     private func performRefresh(force: Bool) async {
         let claude = await Task.detached { ClaudeAccountDiscovery.discover() }.value
-        let hasCodex = CodexUsageClient.isInstalled
+        let codex = await Task.detached { CodexUsageClient.discover() }.value
         let deepSeek = await Task.detached { DeepSeekUsageClient.config() }.value
-        accounts = claude.map(\.account) + (hasCodex ? [CodexUsageClient.account] : [])
+        let hasAntigravity = AntigravityUsageClient.isInstalled
+        accounts = claude.map(\.account) + codex
             + (deepSeek != nil ? [DeepSeekUsageClient.account] : [])
+            + (hasAntigravity ? [AntigravityUsageClient.account] : [])
 
         let due = claude.filter { isDue($0.account.id, force: force) }
 
@@ -69,14 +76,17 @@ final class AIUsageStore {
                     }
                 }
             }
-            if hasCodex, isDue(CodexUsageClient.account.id, force: force) {
-                group.addTask { (CodexUsageClient.account.id, await Self.capture { try await CodexUsageClient.fetchLive() }) }
+            for account in codex where isDue(account.id, force: force) {
+                group.addTask { (account.id, await Self.capture { try await CodexUsageClient.fetchLive(for: account) }) }
             }
             if let deepSeek, isDue(DeepSeekUsageClient.account.id, force: force) {
                 group.addTask { (DeepSeekUsageClient.account.id, await Self.capture { try await DeepSeekUsageClient.fetch(deepSeek) }) }
             }
+            if hasAntigravity, isDue(AntigravityUsageClient.account.id, force: force) {
+                group.addTask { (AntigravityUsageClient.account.id, await Self.capture { try await AntigravityUsageClient.fetch() }) }
+            }
             for await (id, result) in group {
-                lastAPIFetch[id] = .now
+                if case .failure(let error) = result, error.isLocal {} else { lastAPIFetch[id] = .now }
                 switch result {
                 case .success(let snapshot):
                     snapshots[id] = snapshot
@@ -84,13 +94,17 @@ final class AIUsageStore {
                     history.record(snapshot)
                 case .failure(let error):
                     errors[id] = error
-                    if id == CodexUsageClient.account.id { await useCodexLogsIfNewer() }
+                    if let account = codex.first(where: { $0.id == id }) { await useCodexLogsIfNewer(for: account) }
                 }
             }
         }
 
-        if hasCodex, let snapshot = snapshots[CodexUsageClient.account.id] {
-            codexAttribution = await Self.attribute(snapshot, log: codexLog)
+        codexAttribution = [:]
+        codexLogs = codexLogs.filter { id, _ in codex.contains { $0.id == id } }
+        for account in codex {
+            if let snapshot = snapshots[account.id] {
+                codexAttribution[account.id] = await Self.attribute(snapshot, log: codexLog(for: account))
+            }
         }
 
         if deepSeek != nil {
@@ -110,20 +124,26 @@ final class AIUsageStore {
     /// Throttled by the "Update AI usage every" setting. The cached snapshot counts too,
     /// so restarting the app doesn't trigger a request either.
     private func isDue(_ id: AIAccount.ID, force: Bool) -> Bool {
-        guard !force else { return true }
+        guard !force, errors[id]?.isLocal != true else { return true }
         let interval = TimeInterval(max(Defaults[.aiUsageInterval], 1) * 60)
         let cached = snapshots[id].flatMap { $0.source == .officialAPI ? $0.updatedAt : nil }
         let last = max(lastAPIFetch[id] ?? .distantPast, cached ?? .distantPast)
         return Date.now.timeIntervalSince(last) >= interval
     }
 
-    /// Codex writes its limits into every session log, so they are a good fallback
-    /// while the live request fails (expired login, offline).
-    private func useCodexLogsIfNewer() async {
-        let id = CodexUsageClient.account.id
+    private func codexLog(for account: AIAccount) -> CodexQuotaLog {
+        if let log = codexLogs[account.id] { return log }
+        let log = CodexQuotaLog(home: account.id)
+        codexLogs[account.id] = log
+        return log
+    }
+
+    /// Codex writes its limits into every session log, a fallback while the live request fails.
+    private func useCodexLogsIfNewer(for account: AIAccount) async {
+        let id = account.id
         // Same incremental reader the attribution uses, so nothing is read twice.
-        guard let latest = await codexLog.readings(since: .now - 7 * 86400).max(by: { $0.date < $1.date }) else { return }
-        let logged = CodexUsageClient.snapshot(from: latest, plan: snapshots[id]?.plan)
+        guard let latest = await codexLog(for: account).readings(since: .now - 7 * 86400).max(by: { $0.date < $1.date }) else { return }
+        let logged = CodexUsageClient.snapshot(from: latest, plan: snapshots[id]?.plan, account: account)
         if (logged.updatedAt ?? .distantPast) > (snapshots[id]?.updatedAt ?? .distantPast) {
             snapshots[id] = logged
             history.record(logged)
@@ -135,7 +155,9 @@ final class AIUsageStore {
         let now = Date.now
         let cutoff = now - (CodexAttribution.windowLengths.values.max() ?? 0)
         let readings = await log.readings(since: cutoff)
-        let claudeMem = await Task.detached { ClaudeMemCodex.requests(since: cutoff) }.value
+        // claude-mem uses the default login; do not attribute its requests to other profiles.
+        let claudeMem = snapshot.account.id == CodexUsageClient.home
+            ? await Task.detached { ClaudeMemCodex.requests(since: cutoff) }.value : []
 
         var result: [UsageWindow.ID: QuotaAttribution] = [:]
         for window in snapshot.windows {

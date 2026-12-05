@@ -134,6 +134,25 @@ struct NotesView: View {
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.never)
                 .focused($editorFocused)
+            let images = store.images(in: text)
+            if !images.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: DS.Space.xs) {
+                        ForEach(images, id: \.self) { url in
+                            if let image = NSImage(contentsOf: url) {
+                                Image(nsImage: image).resizable().scaledToFill()
+                                    .frame(width: 64, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+                                    .contentShape(Rectangle())
+                                    .clickableCursor()
+                                    .help(url.lastPathComponent)
+                                    .onTapGesture { NSWorkspace.shared.open(url) }
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
             HStack(spacing: DS.Space.s) {
                 Text(message ?? "Tự lưu · \(store.folder.lastPathComponent)/\(picked?.url.lastPathComponent ?? "")")
                     .font(DS.Typography.caption).foregroundStyle(.secondary)
@@ -142,6 +161,7 @@ struct NotesView: View {
                 if unlocked, !store.privateIDs.isEmpty {
                     IconButton(symbol: "lock", help: "Khoá lại các ghi chú riêng tư") { unlocked = false }
                 }
+                IconButton(symbol: "photo.badge.plus", help: "Dán ảnh từ clipboard vào ghi chú (chụp bằng ⌃⇧⌘4)") { attachImage() }
                 IconButton(symbol: "square.and.arrow.up", help: "Gửi sang app Notes (thư mục MyNotch), để xem trên iPhone · ⌘↩") {
                     write()
                     message = store.sendToAppleNotes(text) ?? "Đã gửi sang Notes"
@@ -160,6 +180,21 @@ struct NotesView: View {
                     if let picked { remove(picked) }
                 }
             }
+        }
+    }
+
+    /// Saves the clipboard image and links it at the end of the note.
+    private func attachImage() {
+        guard let image = NSImage(pasteboard: .general) else {
+            message = "Clipboard chưa có ảnh · Chụp bằng ⌃⇧⌘4 rồi bấm lại"
+            return
+        }
+        do {
+            let link = try store.attach(image)
+            text += (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + link + "\n"
+            write()
+        } catch {
+            message = "Không lưu được ảnh: \(error.localizedDescription)"
         }
     }
 

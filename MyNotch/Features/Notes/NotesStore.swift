@@ -102,6 +102,34 @@ final class NotesStore {
         }
     }
 
+    // MARK: - Images
+
+    /// Saves the image as PNG in assets/ beside the notes and returns the Markdown that shows it,
+    /// so VS Code / Obsidian render it too. No spaces in the name: Markdown links break on them.
+    func attach(_ image: NSImage) throws -> String {
+        guard let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            throw EditorError.message("Không mã hoá được ảnh thành PNG.")
+        }
+        let assets = folder.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let url = ShelfStore.uniqueURL(formatter.string(from: Date()), ext: "png", in: assets)
+        try png.write(to: url, options: .atomic)
+        return "![](assets/\(url.lastPathComponent))"
+    }
+
+    /// Image files a note links to with ![…](assets/…), in order, that still exist.
+    func images(in text: String) -> [URL] {
+        Self.imagePaths(in: text).map { folder.appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    nonisolated static func imagePaths(in text: String) -> [String] {
+        text.matches(of: /!\[[^\]]*\]\((assets\/[^)\s]+)\)/).map { String($0.output.1) }
+    }
+
     /// To the Trash, so a wrong click can be undone in Finder.
     func delete(_ note: Note) {
         try? FileManager.default.trashItem(at: note.url, resultingItemURL: nil)

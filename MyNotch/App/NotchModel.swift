@@ -5,8 +5,8 @@ import Observation
 /// Everyday tabs first, then the dev ones (Projects, Ports, AI) below a divider in the rail.
 nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializable {
     case media, clipboard, notes, shelf, draw, tools, projects, ports, ai, agents
-    /// Reached from ⚙︎, not shown in the tab bar.
-    case settings
+    /// Footer buttons, outside the numbered tabs.
+    case calendar, settings
 
     var id: Self { self }
 
@@ -17,6 +17,7 @@ nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializ
 
     var title: String {
         switch self {
+        case .calendar: "Lịch"
         case .media: "Nhạc & việc"
         case .draw: "Vẽ"
         case .shelf: "Kệ file"
@@ -33,6 +34,7 @@ nonisolated enum NotchTab: String, CaseIterable, Identifiable, Defaults.Serializ
 
     var symbol: String {
         switch self {
+        case .calendar: "calendar"
         case .media: "music.note"
         case .draw: "pencil.and.outline"
         case .shelf: "tray.full"

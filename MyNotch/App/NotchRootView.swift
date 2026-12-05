@@ -55,7 +55,7 @@ struct NotchRootView: View {
         switch model.mode {
         case .collapsed:
             CollapsedNotch(model: model, dev: dev, spotify: spotify, youtube: youtube, meetings: meetings, downloads: downloads,
-                           pasteStack: pasteStack, timer: timer)
+                           pasteStack: pasteStack, timer: timer, todos: todos)
         case .peek:
             VStack(spacing: 0) {
                 Color.clear.frame(height: model.notchSize.height)
@@ -71,6 +71,11 @@ struct NotchRootView: View {
                     NotchRail(selection: Binding(get: { model.tab }, set: { model.tab = $0 })) {
                         // The ↻ slot is kept on every tab so the rail never changes height.
                         tabActions.frame(width: 24, height: 24)
+                        IconButton(symbol: "calendar", help: "Lịch · ⌃⌥L", tint: .primary) { model.tab = .calendar }
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.row)
+                                .fill(model.tab == .calendar ? NotchLayout.Ink.selected : .clear))
+                            .accessibilityLabel("Mở lịch")
+                            .accessibilityAddTraits(model.tab == .calendar ? .isSelected : [])
                         settingsMenu
                     }
                     tabBody
@@ -87,6 +92,8 @@ struct NotchRootView: View {
     /// Every tab fills the same fixed body; long lists scroll inside it.
     @ViewBuilder private var tabBody: some View {
         switch model.tab {
+        case .calendar:
+            CalendarCard()
         case .media:
             MediaView(spotify: spotify, youtube: youtube, todos: todos)
         case .draw:
@@ -102,7 +109,7 @@ struct NotchRootView: View {
         case .ai:
             AIUsageView(store: dev.aiUsage)
         case .tools:
-            ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, keepAwake: keepAwake, colorPicker: colorPicker,
+            ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, devices: dev.devices, keepAwake: keepAwake, colorPicker: colorPicker,
                       timer: timer, keyboardLock: keyboardLock, copy: { clipboard.copyText($0) })
         case .agents:
             AgentsView(tree: dev.agents.tree, accountNames: dev.agents.accountNames)
@@ -124,7 +131,7 @@ struct NotchRootView: View {
     /// Commands of the current tab, above ⚙︎ at the foot of the rail.
     @ViewBuilder private var tabActions: some View {
         switch model.tab {
-        case .media, .settings, .shelf, .clipboard, .notes, .agents:
+        case .calendar, .media, .settings, .shelf, .clipboard, .notes, .agents:
             EmptyView()
         case .draw:
             EmptyView()
@@ -151,11 +158,12 @@ private struct CollapsedNotch: View {
     let downloads: DownloadsWatcher
     let pasteStack: PasteStack
     let timer: TimerTool
+    let todos: TodoStore
 
     @Default(.wingMeeting) private var showMeeting
     @Default(.wingDownloads) private var showDownloads
     @Default(.wingMusic) private var showMusic
-    @Default(.wingServers) private var showServers
+    @Default(.wingDevices) private var showDevices
 
     var body: some View {
         // Every second while a timer runs, so its wing counts down.
@@ -168,11 +176,11 @@ private struct CollapsedNotch: View {
     /// AI quota in the style picked in Settings; "icon" there means hidden here.
     private var rings: NSImage? {
         let menuBar = dev.menuBar
-        guard menuBar.style != .icon, !menuBar.items.isEmpty else { return nil }
-        return MenuBarRenderer.image(style: menuBar.style, items: menuBar.items)
+        guard menuBar.style != .icon, !menuBar.wing.isEmpty else { return nil }
+        return MenuBarRenderer.image(style: menuBar.style, items: menuBar.wing)
     }
 
-    /// The most pressing thing first: a meeting about to start, a download, music, then running dev servers.
+    /// The most pressing thing first: a meeting about to start, a download, music, then a Bluetooth device's battery.
     private func left(now: Date) -> NotchWings.Left? {
         if pasteStack.isOn { return .stack(pasteStack.clips.count) }
         if timer.isActive { return .timer(TimerTool.format(timer.shown(at: now)), running: timer.isRunning) }
@@ -182,9 +190,9 @@ private struct CollapsedNotch: View {
         if showDownloads, let download = downloads.headline { return .download(download.fraction) }
         if showMusic, spotify.track?.isPlaying == true { return .music(spotify.artwork) }
         if showMusic, youtube.track?.isPlaying == true { return .music(youtube.artwork) }
-        guard showServers else { return nil }
-        let servers = dev.ports.ports.count { $0.category == .project }
-        return servers > 0 ? .servers(servers) : nil
+        if showDevices, let device = dev.devices.lowest { return .device(device) }
+        let open = todos.items.count { !$0.isDone }
+        return open > 0 ? .todos(open) : nil
     }
 }
 
@@ -194,7 +202,8 @@ struct NotchWings: View {
         case meeting(String)
         /// Artwork, nil while it loads.
         case music(NSImage?)
-        case servers(Int)
+        /// A Bluetooth device's battery.
+        case device(ConnectedDevice)
         /// 0…1 of the download nearest to done.
         case download(Double)
         /// Copy liên tục is on: how many copies wait for the one paste.
@@ -202,6 +211,8 @@ struct NotchWings: View {
         case timer(String, running: Bool)
         /// Agents waiting for you to approve something.
         case agents(Int)
+        /// To-dos not done yet.
+        case todos(Int)
     }
 
     let notchSize: CGSize
@@ -260,13 +271,11 @@ struct NotchWings: View {
                 .font(.system(size: DS.text(11), weight: .semibold).monospacedDigit())
                 .foregroundStyle(running ? Color.accentColor : NotchLayout.Ink.muted)
                 .help("Hẹn giờ")
-        case .servers(let count):
-            HStack(spacing: 5) {
-                Circle().fill(DS.Palette.success).frame(width: 6, height: 6)
-                Text("\(count) dev").font(.system(size: DS.text(11), weight: .semibold).monospacedDigit())
-                    .foregroundStyle(NotchLayout.Ink.muted)
-            }
-            .help("\(count) dev server đang chạy")
+        case .device(let device):
+            Label("\(device.percent ?? 0)%", systemImage: device.symbol)
+                .font(.system(size: DS.text(11), weight: .semibold).monospacedDigit())
+                .foregroundStyle((device.percent ?? 100) <= 20 ? DS.Palette.warning : NotchLayout.Ink.muted)
+                .help("\(device.name) · \(device.battery ?? "")")
         case .agents(let count):
             HStack(spacing: 5) {
                 Circle().fill(DS.Palette.warning).frame(width: 6, height: 6)
@@ -274,8 +283,16 @@ struct NotchWings: View {
                     .foregroundStyle(DS.Palette.warning)
             }
             .help("\(count) agent đang chờ duyệt")
+        case .todos(let count):
+            Label("\(count)", systemImage: "checklist")
+                .font(.system(size: DS.text(11), weight: .semibold).monospacedDigit())
+                .foregroundStyle(NotchLayout.Ink.muted)
+                .help("\(count) việc chưa xong")
         case nil:
-            EmptyView()
+            // Nothing to show: the time keeps the left wing from looking empty beside the rings.
+            Text(Date.now, style: .time)
+                .font(.system(size: DS.text(12), weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
         }
     }
 

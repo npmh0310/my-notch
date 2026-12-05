@@ -29,6 +29,8 @@ struct MenuBarUsage: Equatable {
     let isStale: Bool
     /// Shown instead of rings or a percent, for accounts without a quota: "1.2M", "$1.92".
     var text: String?
+    /// The weekly window, 0...1, when the account has one.
+    var weekly: Double?
 
     var highest: Double { windows.max() ?? 0 }
 }

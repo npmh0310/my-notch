@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let pasteStack = PasteStack()
     private let keepAwake = KeepAwake()
     private let colorPicker = ColorPickerTool()
+    private let textGrabber = TextGrabber()
     private let timer = TimerTool()
     private let keyboardLock = KeyboardLock()
     private let systemAlerts = SystemAlerts()
@@ -73,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             KeyboardShortcuts.onKeyUp(for: .openTab(tab)) { [weak notch] in notch?.toggle(tab: tab) }
         }
         KeyboardShortcuts.onKeyUp(for: .pickColor) { [weak self] in self?.colorPicker.pick() }
+        KeyboardShortcuts.onKeyUp(for: .grabText) { [weak self] in self?.textGrabber.grab() }
         KeyboardShortcuts.onKeyUp(for: .openProjects) { [weak self] in
             guard let self, let notch = self.notch else { return }
             if notch.isExpanded, model.tab == .projects { return notch.collapse() }
@@ -111,6 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         colorPicker.onPick = { [weak self] hex in
             self?.clipboard.copyText(hex)
             self?.notch?.toast(NotchToast(text: hex, symbol: "eyedropper", badge: "Đã chép"))
+        }
+        textGrabber.onGrab = { [weak self] text in
+            self?.clipboard.copyText(text)
+            self?.notch?.toast(NotchToast(text: text, symbol: "text.viewfinder", badge: "Đã chép"))
+        }
+        textGrabber.onEmpty = { [weak self] in
+            self?.notch?.toast(NotchToast(text: "Không thấy chữ trong vùng chọn", symbol: "text.viewfinder", badge: "OCR"))
         }
 
         if Defaults[.usageNotifications] { Notifier.requestPermission() }

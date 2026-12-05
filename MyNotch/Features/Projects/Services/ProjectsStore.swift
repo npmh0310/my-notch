@@ -9,6 +9,18 @@ final class ProjectsStore {
     private(set) var projects: [Project] = []
     private(set) var hasLoaded = false
 
+    /// Copy a dropped file without overwriting an existing project file or removing the original.
+    nonisolated static func copyFile(_ source: URL, into path: String) throws {
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        guard source.isFileURL,
+              try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+        try FileManager.default.copyItem(at: source, to: URL(fileURLWithPath: path, isDirectory: true)
+            .appendingPathComponent(source.lastPathComponent))
+    }
+
     func refresh() async {
         let opened = Defaults[.projectOpens]
         projects = await Task.detached { ProjectScanner.scan(opened: opened) }.value

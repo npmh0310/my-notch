@@ -131,7 +131,8 @@ def main():
     if event in ("SessionStart", "UserPromptSubmit") or not state.get("account"):
         state["account"] = account_email(agent) or state.get("account")
     state.update(agent=agent, session=session, cwd=payload.get("cwd") or os.getcwd(), pid=pid,
-                 orca=bool(os.environ.get("ORCA_PANE_KEY")), updated=time.time())
+                 orca=bool(os.environ.get("ORCA_PANE_KEY")), kind=os.environ.get("AI_KIND"),
+                 dispatch=os.environ.get("AI_DISPATCH"), updated=time.time())
     os.makedirs(FOLDER, exist_ok=True)
     # Write then rename: MyNotch never reads half a file, and the rename wakes its folder watch.
     temp = f"{path}.{os.getpid()}.tmp"

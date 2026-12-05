@@ -68,7 +68,7 @@ struct AIUsageView: View {
                         ForEach(snapshot.balance == nil ? snapshot.windows : []) { window in
                             WindowTile(window: window, brand: account.provider.brand,
                                        pace: store.pace(for: account, window: window),
-                                       attribution: account.provider == .codex ? store.codexAttribution[window.id] : nil)
+                                       attribution: account.provider == .codex ? store.codexAttribution[account.id]?[window.id] : nil)
                         }
 
                         if case .gateway(let host) = account.auth {
@@ -229,7 +229,7 @@ private struct AccountNotice: View {
         let command = account.loginCommand
         if account.auth == .prepaid { return prepaidMessage }
         switch error {
-        case .tokenExpired:
+        case .tokenExpired, .tokenExpiredLocally:
             let stale = hasOlderData ? " Numbers below are from the last check." : ""
             return (try? AttributedString(markdown: "Login expired. Run `\(command)` to refresh it.\(stale)")) ?? ""
         case .noCredential:

@@ -4,6 +4,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendab
     case claude
     case codex
     case deepseek
+    case antigravity
 
     var id: Self { self }
 
@@ -12,6 +13,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendab
         case .claude: "Claude"
         case .codex: "Codex"
         case .deepseek: "DeepSeek"
+        case .antigravity: "Antigravity"
         }
     }
 
@@ -20,6 +22,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendab
         case .claude: "asterisk"
         case .codex: "chevron.left.forwardslash.chevron.right"
         case .deepseek: "fish"
+        case .antigravity: "paperplane"
         }
     }
 
@@ -28,6 +31,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendab
         case .claude: DS.Brand.claude
         case .codex: DS.Brand.codex
         case .deepseek: DS.Brand.deepseek
+        case .antigravity: DS.Brand.antigravity
         }
     }
 }
@@ -59,6 +63,7 @@ nonisolated struct AIAccount: Identifiable, Hashable, Codable, Sendable {
         case .codex: return "codex"
         case .claude: return "claude"
         case .deepseek: return "open ~/.claude-mem/settings.json"
+        case .antigravity: return "open -a 'Antigravity IDE'"
         }
     }
 

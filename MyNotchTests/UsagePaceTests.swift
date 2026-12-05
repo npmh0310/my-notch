@@ -58,3 +58,27 @@ import Testing
         #expect(AppState.shortLabels(["work", "web", "Codex"]) == ["Wo", "We", "C"])
     }
 }
+
+@Suite struct WingItemTests {
+    private func item(_ label: String, _ weekly: Double) -> MenuBarUsage {
+        MenuBarUsage(label: label, windows: [0.5, weekly], level: .normal, isStale: false, weekly: weekly)
+    }
+
+    @Test func threeMostRecentThenHidesWeeklyOverNinety() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let items = [item("A", 0.95), item("B", 0.2), item("C", 0.5), item("D", 0.1), item("E", 0.3), item("F", 0.89)]
+        let lastUsed: [Date?] = [t, t - 60, nil, t - 10, nil, t - 30]
+        // Top three by recency: A, D, F. A is over 90% weekly, so only two show; B doesn't fill in.
+        #expect(AppState.wingItems(items, lastUsed: lastUsed).map(\.label) == ["D", "F"])
+        #expect(AppState.wingItems(items, lastUsed: [nil, nil, nil, nil, nil, nil]).isEmpty)
+    }
+
+    @Test func lastIncreaseIgnoresFlatAndResetReadings() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let samples = [0.1, 0.3, 0.3, 0.0, 0.0].enumerated().map {
+            UsageSample(date: t + Double($0.offset) * 60, used: $0.element, resetsAt: nil)
+        }
+        #expect(UsageHistory.lastIncrease(samples) == t + 60)
+        #expect(UsageHistory.lastIncrease([]) == nil)
+    }
+}

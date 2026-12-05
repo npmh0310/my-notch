@@ -46,10 +46,18 @@ enum DS {
         static let idle = Color.secondary.opacity(0.5)
     }
 
+    enum Calendar {
+        static let selected = Color.white
+        static let selectedInk = Color.black
+        static let detailWidth: CGFloat = 252
+        static var number: Font { Font.system(size: DS.text(17), weight: .semibold).monospacedDigit() }
+    }
+
     enum Brand {
         static let claude = Color(red: 0.78, green: 0.47, blue: 0.34)
         static let codex = Color(red: 0.29, green: 0.66, blue: 0.58)
         static let deepseek = Color(red: 0.30, green: 0.42, blue: 1.0)
+        static let antigravity = Color(red: 0.26, green: 0.52, blue: 0.96)
     }
 
     enum Typography {
@@ -63,6 +71,7 @@ enum DS {
         static var badge: Font { Font.system(size: DS.text(11), weight: .medium) }
         static var mono: Font { Font.system(size: DS.text(13), weight: .medium).monospacedDigit() }
         static var monoSmall: Font { Font.system(size: DS.text(12), design: .monospaced) }
+        static var calendarDay: Font { Font.system(size: DS.text(40), weight: .light).monospacedDigit() }
         static var display: Font { Font.system(size: DS.text(24), weight: .semibold).monospacedDigit() }
     }
 }

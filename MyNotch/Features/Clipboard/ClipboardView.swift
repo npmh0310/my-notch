@@ -25,9 +25,10 @@ struct ClipboardView: View {
         return all.filter { ClipboardStore.matches(($0.text, $0.kind, $0.appName), query: query) }
     }
 
-    private var picked: ClipboardStore.Clip? {
-        let list = visible
-        return list.indices.contains(selection) ? list[selection] : list.first
+    private var picked: ClipboardStore.Clip? { picked(in: visible) }
+
+    private func picked(in list: [ClipboardStore.Clip]) -> ClipboardStore.Clip? {
+        list.indices.contains(selection) ? list[selection] : list.first
     }
 
     var body: some View {
@@ -108,10 +109,12 @@ struct ClipboardView: View {
     }
 
     private var rows: some View {
+        // Filtered once per redraw, not once per row.
         let list = visible
+        let pickedID = picked(in: list)?.id
         return VStack(alignment: .leading, spacing: DS.Space.xxs) {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, clip in
-                ClipRow(clip: clip, isSelected: chosen.isEmpty ? clip.id == picked?.id : chosen.contains(clip.id),
+                ClipRow(clip: clip, isSelected: chosen.isEmpty ? clip.id == pickedID : chosen.contains(clip.id),
                         isPinned: store.isPinned(clip), mark: pasteStack.mark(for: clip.id),
                         order: chosen.count > 1 ? chosen.firstIndex(of: clip.id).map { $0 + 1 } : nil) {
                     selection = index
@@ -212,8 +215,8 @@ private struct ClipRow: View {
         .contentShape(Rectangle())
         .clickableCursor()
         .onHover { isHovered = $0 }
-        .onTapGesture(count: 2, perform: onPaste)
-        .onTapGesture(perform: onSelect)
+        // One tap gesture: a separate double-tap one holds every single click back for the double-click interval.
+        .onTapGesture { NSApp.currentEvent?.clickCount == 2 ? onPaste() : onSelect() }
         // Recognised only with ⌘ held, ahead of the plain tap.
         .highPriorityGesture(TapGesture().modifiers(.command).onEnded(onToggle))
         .help("Bấm để xem · ⌘ + bấm để chọn nhiều · bấm đúp để dán")
@@ -326,13 +329,14 @@ private struct ClipDetail: View {
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else if let text = clip.text {
-            if let color = ClipText.color(text) {
+            if clip.kind == .color, let color = ClipText.color(text) {
                 HStack(spacing: DS.Space.m) {
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: color)).frame(width: 48, height: 48)
                     Text(text).font(DS.Typography.body).textSelection(.enabled)
                 }
             } else {
-                Text(text).font(DS.Typography.body).textSelection(.enabled)
+                // Laying out a whole log or file on every ↑ ↓ stalls the list; paste still sends all of it.
+                Text(text.count > 5000 ? text.prefix(5000) + "…" : text).font(DS.Typography.body).textSelection(.enabled)
             }
         }
     }

@@ -87,20 +87,24 @@ final class DrawController {
         let alert = NSAlert()
         alert.messageText = "Phím tắt vẽ"
         alert.informativeText = "⌘Z  Hoàn tác\n⌘Y hoặc ⌘⇧Z  Làm lại\n⌘V  Dán ảnh\n⌘⇧V  Luôn dán ảnh\n⌘C  Copy ảnh (khi không nhập chữ)\n⌘⇧C  Luôn copy ảnh\n⌘O  Mở ảnh\n⌘S  Lưu PNG\n⌥1–6  Chọn công cụ\n⌘1–9  Chuyển tab tai thỏ\nCuộn / chụm hai ngón  Zoom theo con trỏ\nSpace + kéo / nút chuột giữa  Di chuyển ảnh\nShift + cuộn  Di chuyển ảnh\n⌘0  Vừa khung\n⌘W hoặc Esc  Đóng tai thỏ\nEsc  Hủy nét đang kéo"
-        prepareModal(alert.window)
-        alert.runModal()
+        _ = runModal(alert.window) { alert.runModal() }
     }
 
     func report(_ error: Error) {
         let alert = NSAlert(error: error)
-        prepareModal(alert.window)
-        alert.runModal()
+        _ = runModal(alert.window) { alert.runModal() }
     }
 
-    private func prepareModal(_ modal: NSWindow) {
-        let level = hostWindow()?.level.rawValue ?? 0
-        modal.level = NSWindow.Level(rawValue: max(modal.level.rawValue, level + 1))
+    /// Runs an alert or panel above the notch. NSSavePanel resets its own level in runModal,
+    /// so the notch (above the menu bar) is lowered for the duration instead of raising the panel.
+    private func runModal<T>(_ modal: NSWindow, _ run: () -> T) -> T {
+        let host = hostWindow()
+        let level = host?.level
+        host?.level = .floating
+        defer { if let level { host?.level = level } }
+        modal.level = NSWindow.Level(rawValue: max(modal.level.rawValue, NSWindow.Level.modalPanel.rawValue))
         NSApplication.shared.activate()
+        return run()
     }
 
     /// Asks before unsaved marks are lost. False: the user cancelled.
@@ -112,8 +116,7 @@ final class DrawController {
         alert.addButton(withTitle: "Lưu PNG…")
         alert.addButton(withTitle: "Hủy")
         alert.addButton(withTitle: "Bỏ thay đổi")
-        prepareModal(alert.window)
-        switch alert.runModal() {
+        switch runModal(alert.window, { alert.runModal() }) {
         case .alertFirstButtonReturn: return exportPNG()
         case .alertThirdButtonReturn: return true
         default: return false
@@ -137,8 +140,7 @@ final class DrawController {
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic, .bmp, .gif]
         panel.allowsMultipleSelection = false
         panel.message = "Chọn một ảnh để đánh dấu"
-        prepareModal(panel)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard runModal(panel, { panel.runModal() }) == .OK, let url = panel.url else { return }
         guard let image = NSImage(contentsOf: url) else {
             report(EditorError.message("Không đọc được ảnh đã chọn. Hãy thử một ảnh khác."))
             return
@@ -175,8 +177,7 @@ final class DrawController {
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = "ScreenMark.png"
         panel.message = "Lưu ảnh và nét vẽ thành PNG ở kích thước gốc"
-        prepareModal(panel)
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard runModal(panel, { panel.runModal() }) == .OK, let url = panel.url else { return false }
         do {
             try editor.png().write(to: url, options: .atomic)
             editor.didSave()

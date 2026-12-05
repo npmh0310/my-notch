@@ -34,8 +34,6 @@ final class YouTubeStore: MediaControls {
     @ObservationIgnored private var artworkURL: URL?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var isRefreshing = false
-    /// AppleScript waits on the browser (or on its permission prompt), so it runs here, one at a time.
-    nonisolated private static let queue = DispatchQueue(label: "MyNotch.youtube")
 
     func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
@@ -51,11 +49,10 @@ final class YouTubeStore: MediaControls {
             .filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.key).isEmpty }
             .map { (id: $0.key, name: $0.value, script: Self.listScript(browser: $0.key)) }
         isRefreshing = true
-        Self.queue.async {
-            let results = scripts.map { ($0.id, $0.name, Self.run($0.script)) }
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.apply(results) }
-            }
+        Task { [weak self] in
+            var results: [(id: String, name: String, result: ScriptResult)] = []
+            for script in scripts { results.append((script.id, script.name, await Self.run(script.script))) }
+            self?.apply(results)
         }
     }
 
@@ -93,11 +90,9 @@ final class YouTubeStore: MediaControls {
             tell application id "\(current.browser)" to execute (tab id \(current.tab) of window id \(current.window)) javascript \(TerminalLauncher.appleScriptString(js))
         end timeout
         """
-        Self.queue.async {
-            _ = Self.run(script)
-            DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated { self?.refresh() }
-            }
+        Task { [weak self] in
+            _ = await Self.run(script)
+            self?.refresh()
         }
     }
 
@@ -204,11 +199,20 @@ final class YouTubeStore: MediaControls {
         let errorMessage: String?
     }
 
-    nonisolated private static func run(_ source: String) -> ScriptResult {
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        return ScriptResult(output: error == nil ? result?.stringValue : nil,
-                            errorNumber: error?[NSAppleScript.errorNumber] as? Int,
-                            errorMessage: error?[NSAppleScript.errorMessage] as? String)
+    /// osascript, not NSAppleScript: NSAppleScript off the main thread crashed (SIGSEGV in AESendMessage),
+    /// and on the main thread it would freeze the notch while the browser or its permission prompt waits.
+    nonisolated private static func run(_ source: String) async -> ScriptResult {
+        guard let result = try? await ShellRunner.run("/usr/bin/osascript", arguments: ["-e", source], timeout: .seconds(120)) else {
+            return ScriptResult(output: nil, errorNumber: nil, errorMessage: "osascript không chạy được")
+        }
+        if result.succeeded { return ScriptResult(output: result.stdout, errorNumber: nil, errorMessage: nil) }
+        return ScriptResult(output: nil, errorNumber: errorNumber(result.stderr), errorMessage: result.stderr)
+    }
+
+    /// osascript ends its error line with the number: "… execution error: Not authorized … (-1743)".
+    nonisolated static func errorNumber(_ stderr: String) -> Int? {
+        let line = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.hasSuffix(")"), let open = line.lastIndex(of: "(") else { return nil }
+        return Int(line[line.index(after: open)..<line.index(before: line.endIndex)])
     }
 }

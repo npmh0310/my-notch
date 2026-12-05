@@ -34,7 +34,7 @@ extension Defaults.Keys {
     /// What the closed notch's left wing may show, in priority order.
     static let wingMeeting = Key<Bool>("wingMeeting", default: true)
     static let wingMusic = Key<Bool>("wingMusic", default: true)
-    static let wingServers = Key<Bool>("wingServers", default: true)
+    static let wingDevices = Key<Bool>("wingDevices", default: true)
 
     // Draw
     /// Offer new screenshots (⌘⇧4…) for drawing. Off: the screenshot folder isn't watched at all.
@@ -88,11 +88,16 @@ extension KeyboardShortcuts.Name {
     static let openProjects = Self("openProjects", default: .init(.p, modifiers: [.control, .option]))
     /// The screen colour sampler, from any app; the HEX lands on the clipboard.
     static let pickColor = Self("pickColor", default: .init(.c, modifiers: [.control, .option]))
+    /// Drag a screen region; its text (OCR) lands on the clipboard.
+    static let grabText = Self("grabText", default: .init(.t, modifiers: [.control, .option]))
+
+    static let openCalendar = Self("openCalendar", default: .init(.l, modifiers: [.control, .option]))
 
     /// Opens the notch on this tab, from any app. Ports, Projects and Clipboard keep the names
     /// they had before, so shortcuts already set carry over; the rest start unset.
     static func openTab(_ tab: NotchTab) -> Self {
         switch tab {
+        case .calendar: .openCalendar
         case .ports: .togglePanel
         case .projects: .openProjects
         case .clipboard: .clipboardHistory

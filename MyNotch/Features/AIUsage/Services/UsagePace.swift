@@ -56,6 +56,17 @@ final class UsageHistory {
                          resetsAt: resetsAt, now: now)
     }
 
+    /// When the account was last seen using quota: the latest reading where any window went up.
+    func lastUsed(accountID: AIAccount.ID) -> Date? {
+        samples.filter { $0.key.hasPrefix("\(accountID)|") }.values
+            .compactMap { Self.lastIncrease($0) }
+            .max()
+    }
+
+    nonisolated static func lastIncrease(_ samples: [UsageSample]) -> Date? {
+        zip(samples, samples.dropFirst()).reversed().first { $1.used > $0.used }?.1.date
+    }
+
     /// Linear rate from the oldest recent sample in the same window to the latest reading.
     /// Session windows look back 2 h, longer windows 24 h, so the pace follows how you work now.
     nonisolated static func pace(samples: [UsageSample], window: UsageWindow, resetsAt: Date, now: Date) -> UsagePace? {

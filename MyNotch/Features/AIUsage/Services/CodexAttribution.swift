@@ -108,9 +108,14 @@ actor CodexQuotaLog {
     }
 
     private var files: [String: FileState] = [:]
+    private let home: String
+
+    init(home: String = CodexUsageClient.home) {
+        self.home = home
+    }
 
     func readings(since cutoff: Date) -> [CodexQuotaReading] {
-        let paths = Self.sessionFiles(modifiedAfter: cutoff)
+        let paths = sessionFiles(modifiedAfter: cutoff)
         files = files.filter { paths.contains($0.key) }
         for path in paths { read(path) }
         return files.values.flatMap(\.readings).filter { $0.date >= cutoff }
@@ -181,8 +186,8 @@ actor CodexQuotaLog {
             weeklyResetsAt: (secondary?["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:)))
     }
 
-    private static func sessionFiles(modifiedAfter cutoff: Date) -> Set<String> {
-        let roots = ["sessions", "archived_sessions"].map { "\(CodexUsageClient.home)/\($0)" }
+    private func sessionFiles(modifiedAfter cutoff: Date) -> Set<String> {
+        let roots = ["sessions", "archived_sessions"].map { "\(home)/\($0)" }
         var paths = Set<String>()
         for root in roots {
             guard let enumerator = FileManager.default.enumerator(

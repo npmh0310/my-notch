@@ -1,33 +1,31 @@
 import AppKit
 
-/// The MyNotch mark: a dock tray with three rising bars, part dev dock, part usage meter.
-/// Drawn from vector paths so the menu bar glyph and the app icon stay identical.
+/// One notched display silhouette for the app icon and the menu bar.
 enum BrandMark {
-    /// Paths in a unit square, y up. The last bar is the accent in the app icon.
-    static func paths(in rect: CGRect) -> (tray: CGPath, bars: [CGPath]) {
-        func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, radius: CGFloat) -> CGPath {
-            let frame = CGRect(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height,
-                               width: w * rect.width, height: h * rect.height)
+    static func paths(in rect: CGRect) -> (frame: CGPath, notch: CGPath) {
+        func rounded(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, radius: CGFloat) -> CGPath {
+            let box = CGRect(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height,
+                             width: width * rect.width, height: height * rect.height)
             let corner = radius * min(rect.width, rect.height)
-            return CGPath(roundedRect: frame, cornerWidth: corner, cornerHeight: corner, transform: nil)
+            return CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil)
         }
-        let tray = r(0.08, 0.08, 0.84, 0.14, radius: 0.07)
-        let bars = [
-            r(0.17, 0.28, 0.17, 0.26, radius: 0.06),
-            r(0.415, 0.28, 0.17, 0.42, radius: 0.06),
-            r(0.66, 0.28, 0.17, 0.58, radius: 0.06),
-        ]
-        return (tray, bars)
+        // Even-odd fill leaves the display open, with a sturdy edge at menu-bar sizes.
+        let frame = CGMutablePath()
+        frame.addPath(rounded(0.06, 0.22, 0.88, 0.58, radius: 0.09))
+        frame.addPath(rounded(0.13, 0.29, 0.74, 0.44, radius: 0.035))
+        let notch = rounded(0.34, 0.63, 0.32, 0.17, radius: 0.035)
+        return (frame, notch)
     }
 
-    /// Monochrome glyph for the menu bar; macOS tints it for light/dark menu bars.
+    /// macOS supplies the tint for either appearance of the menu bar.
     static func templateImage(pointSize: CGFloat = 18) -> NSImage {
         let image = NSImage(size: NSSize(width: pointSize, height: pointSize), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let (tray, bars) = paths(in: rect.insetBy(dx: 1, dy: 1))
+            let mark = paths(in: rect.insetBy(dx: 1, dy: 1))
             context.setFillColor(NSColor.black.cgColor)
-            context.addPath(tray)
-            bars.forEach(context.addPath)
+            context.addPath(mark.frame)
+            context.fillPath(using: .evenOdd)
+            context.addPath(mark.notch)
             context.fillPath()
             return true
         }
@@ -36,61 +34,23 @@ enum BrandMark {
         return image
     }
 
-    /// Full-color app icon artwork, following the macOS icon grid (824/1024 body).
+    /// macOS icon grid: 824pt artwork inside a 1024pt transparent canvas.
     static func drawAppIcon(in context: CGContext, size: CGFloat) {
-        let body = CGRect(x: size * 100 / 1024, y: size * 100 / 1024, width: size * 824 / 1024, height: size * 824 / 1024)
+        let body = CGRect(x: size * 100 / 1024, y: size * 100 / 1024,
+                          width: size * 824 / 1024, height: size * 824 / 1024)
         let corner = size * 185 / 1024
-        let squircle = CGPath(roundedRect: body, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-
-        // Drop shadow.
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -size * 10 / 1024), blur: size * 28 / 1024,
-                          color: CGColor(gray: 0, alpha: 0.35))
-        context.addPath(squircle)
-        context.setFillColor(CGColor(red: 0.16, green: 0.12, blue: 0.42, alpha: 1))
+        let tile = CGPath(roundedRect: body, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        context.setFillColor(CGColor(red: 0.94, green: 0.24, blue: 0.22, alpha: 1))
+        context.addPath(tile)
         context.fillPath()
-        context.restoreGState()
 
-        // Indigo → violet body.
-        context.saveGState()
-        context.addPath(squircle)
-        context.clip()
-        let bodyGradient = CGGradient(colorsSpace: space, colors: [
-            CGColor(red: 0.43, green: 0.34, blue: 0.97, alpha: 1),
-            CGColor(red: 0.16, green: 0.12, blue: 0.45, alpha: 1),
-        ] as CFArray, locations: [0, 1])!
-        context.drawLinearGradient(bodyGradient, start: CGPoint(x: body.midX, y: body.maxY),
-                                   end: CGPoint(x: body.midX, y: body.minY), options: [])
-        // Soft glass highlight on the upper half.
-        let shine = CGGradient(colorsSpace: space, colors: [
-            CGColor(gray: 1, alpha: 0.22), CGColor(gray: 1, alpha: 0),
-        ] as CFArray, locations: [0, 1])!
-        context.drawLinearGradient(shine, start: CGPoint(x: body.midX, y: body.maxY),
-                                   end: CGPoint(x: body.midX, y: body.midY), options: [])
-        context.restoreGState()
-
-        // Hairline edge.
-        context.addPath(squircle)
-        context.setStrokeColor(CGColor(gray: 1, alpha: 0.16))
-        context.setLineWidth(size * 3 / 1024)
-        context.strokePath()
-
-        // The mark, white with a coral accent bar.
-        let markSize = size * 0.5
-        let markRect = CGRect(x: (size - markSize) / 2, y: (size - markSize) / 2 - size * 0.01,
-                              width: markSize, height: markSize)
-        let (tray, bars) = paths(in: markRect)
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -size * 4 / 1024), blur: size * 12 / 1024,
-                          color: CGColor(gray: 0, alpha: 0.25))
+        let markSize = size * 0.64
+        let mark = paths(in: CGRect(x: (size - markSize) / 2, y: (size - markSize) / 2,
+                                   width: markSize, height: markSize))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.addPath(tray)
-        bars.dropLast().forEach(context.addPath)
+        context.addPath(mark.frame)
+        context.fillPath(using: .evenOdd)
+        context.addPath(mark.notch)
         context.fillPath()
-        context.setFillColor(CGColor(red: 1.0, green: 0.55, blue: 0.40, alpha: 1))
-        context.addPath(bars.last!)
-        context.fillPath()
-        context.restoreGState()
     }
 }

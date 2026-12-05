@@ -11,14 +11,26 @@ nonisolated enum CodexUsageClient {
 
     static let account = AIAccount(id: home, provider: .codex, name: "Codex", auth: .subscription)
 
-    static var isInstalled: Bool {
-        FileManager.default.fileExists(atPath: "\(home)/auth.json")
+    static func discover(in userHome: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [AIAccount] {
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(atPath: userHome)) ?? []).sorted().compactMap { folder in
+            guard folder == ".codex" || folder.hasPrefix(".codex-") else { return nil }
+            let dir = "\(userHome)/\(folder)"
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: dir, isDirectory: &isDirectory), isDirectory.boolValue,
+                  fm.fileExists(atPath: "\(dir)/auth.json")
+                    || (folder != ".codex" && fm.fileExists(atPath: "\(dir)/config.toml")) else { return nil }
+            let quotedDir = dir.replacingOccurrences(of: "'", with: "'\\''")
+            return AIAccount(id: dir, provider: .codex,
+                             name: folder == ".codex" ? "Codex" : String(folder.dropFirst(".codex-".count)),
+                             auth: .subscription, command: "CODEX_HOME='\(quotedDir)' codex")
+        }
     }
 
     // MARK: - Live
 
-    static func fetchLive() async throws -> UsageSnapshot {
-        guard let data = FileManager.default.contents(atPath: "\(home)/auth.json"),
+    static func fetchLive(for account: AIAccount = account) async throws -> UsageSnapshot {
+        guard let data = FileManager.default.contents(atPath: "\(account.id)/auth.json"),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokens = json["tokens"] as? [String: Any],
               let token = tokens["access_token"] as? String
@@ -38,10 +50,10 @@ nonisolated enum CodexUsageClient {
         case 429: throw UsageError.rateLimited
         case let code: throw UsageError.http(code)
         }
-        return try parseLive(body)
+        return try parseLive(body, account: account)
     }
 
-    static func parseLive(_ data: Data) throws -> UsageSnapshot {
+    static func parseLive(_ data: Data, account: AIAccount = account) throws -> UsageSnapshot {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let limit = json["rate_limit"] as? [String: Any]
         else { throw UsageError.badResponse }
@@ -63,7 +75,7 @@ nonisolated enum CodexUsageClient {
 
     /// A quota reading from the session logs (read by `CodexQuotaLog`), as a snapshot.
     /// The logs have no plan type, so the last known one is passed in.
-    static func snapshot(from reading: CodexQuotaReading, plan: String?, now: Date = .now) -> UsageSnapshot {
+    static func snapshot(from reading: CodexQuotaReading, plan: String?, now: Date = .now, account: AIAccount = account) -> UsageSnapshot {
         let windows = [("Session", reading.session, reading.sessionResetsAt), ("Weekly", reading.weekly, reading.weeklyResetsAt)]
             .map { title, used, resetsAt in
                 // The log can be older than the window: once it reset, usage starts from zero.

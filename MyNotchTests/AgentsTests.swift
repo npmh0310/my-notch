@@ -4,8 +4,9 @@ import Testing
 
 @Suite struct AgentsTests {
     private func session(_ id: String, _ state: AgentSession.State, cwd: String = "/w/app", updated: TimeInterval = 0,
-                         account: String? = nil) -> AgentSession {
-        AgentSession(agent: "claude", session: id, cwd: cwd, state: state, pid: 1, orca: false, updated: updated, account: account)
+                         account: String? = nil, dispatch: String? = nil) -> AgentSession {
+        AgentSession(agent: "claude", session: id, cwd: cwd, state: state, pid: 1, orca: false, updated: updated, account: account,
+                     dispatch: dispatch)
     }
 
     @Test func decodesWhatTheHookWrites() throws {
@@ -13,7 +14,7 @@ import Testing
         let decoded = try JSONDecoder().decode(AgentSession.self, from: Data(json.utf8))
         #expect(decoded.state == .waiting)
         #expect(decoded.id == "claude-abc")
-        #expect(decoded.orca)
+        #expect(decoded.orca == true)
         #expect(decoded.account == nil)
         let withAccount = try JSONDecoder().decode(AgentSession.self, from: Data(json.replacingOccurrences(of: "}", with: #","account":"tp@x.com"}"#).utf8))
         #expect(withAccount.account == "tp@x.com")
@@ -40,6 +41,21 @@ import Testing
         let orca = session("a", .idle, cwd: "/Users/me/orca/workspaces/my-notch/agents-wing")
         #expect(orca.project == "my-notch" && orca.worktree == "agents-wing")
         #expect(session("a", .idle, cwd: "/Users/me/workspace/my-notch").worktree == nil)
+    }
+
+    @Test func aiWorkerWorktreeShowsRepoAndWorktree() {
+        let cwd = "/Users/me/workspace/personal/my-notch.wt/agents-wt"
+        #expect(session("a", .idle, cwd: cwd, dispatch: "w1").title == "my-notch/agents-wt")
+        #expect(session("a", .idle, cwd: cwd + "/MyNotch", dispatch: "w1").title == "my-notch/agents-wt")
+        let plain = session("a", .idle, cwd: "/w/archive.wt/my-notch")
+        #expect(plain.title == "my-notch" && plain.worktree == nil)
+    }
+
+    @Test func decodesWithoutOrcaButWithWorkerFields() throws {
+        let json = #"{"state":"working","agent":"codex","session":"abc","cwd":"/w/app","pid":42,"updated":1,"kind":"impl","dispatch":"w1"}"#
+        let decoded = try JSONDecoder().decode(AgentSession.self, from: Data(json.utf8))
+        #expect(decoded.orca == nil)
+        #expect(decoded.kind == "impl" && decoded.dispatch == "w1")
     }
 
     @Test func waitingFirstThenNewest() {

@@ -8,7 +8,7 @@ App macOS (SwiftUI, Swift 6) biến tai thỏ MacBook thành trung tâm tiện �
 
 ## Cách làm việc
 - Thay đổi nhỏ nhất giải quyết trọn yêu cầu; dùng lại thứ có sẵn trước khi viết mới.
-- Worker do Orca giao việc: task spec là plan đã duyệt; hỏi qua `orca orchestration ask`. Không commit.
+- Worker do ai-worker giao việc (tmux): task spec là plan đã duyệt; bị chặn thì ghi blocker vào `$AI_RESULT` rồi dừng. Không commit.
 
 ## Quality gate
 `scripts/gate.sh [all|app|hook]`: chỉ đọc, không sửa file. Báo xong chỉ khi gate của phần đã sửa pass.

@@ -3,6 +3,29 @@ import Testing
 @testable import MyNotch
 
 @Suite struct ProjectsTests {
+    @Test func droppedFileIsCopiedWithoutOverwriting() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let destination = root.appendingPathComponent("project", isDirectory: true)
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("ảnh test.txt")
+        let original = Data("original".utf8)
+        try original.write(to: source)
+        try ProjectsStore.copyFile(source, into: destination.path)
+        let copied = destination.appendingPathComponent(source.lastPathComponent)
+        #expect(try Data(contentsOf: copied) == original)
+        #expect(try Data(contentsOf: source) == original)
+
+        try Data("changed".utf8).write(to: source)
+        #expect(throws: (any Error).self) { try ProjectsStore.copyFile(source, into: destination.path) }
+        #expect(try Data(contentsOf: copied) == original)
+        #expect(throws: (any Error).self) { try ProjectsStore.copyFile(destination, into: destination.path) }
+        #expect(throws: (any Error).self) {
+            try ProjectsStore.copyFile(URL(string: "https://example.com/file.txt")!, into: destination.path)
+        }
+    }
+
     private func project(_ name: String, group: String = "personal", parent: String? = nil, minutesAgo: Double? = nil) -> Project {
         Project(id: "/w/\(group)/\(parent.map { "\($0)/" } ?? "")\(name)", name: name, group: group, parent: parent,
                 lastActivity: minutesAgo.map { Date.now - $0 * 60 })

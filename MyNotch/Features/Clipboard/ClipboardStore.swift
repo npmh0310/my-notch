@@ -29,13 +29,24 @@ final class ClipboardStore {
         var imageData: Data?
         var imageType: NSPasteboard.PasteboardType?
         var pixelSize: CGSize?
-
-        var kind: ClipText.Kind { text.map(ClipText.kind) ?? .image }
-
+        /// Worked out once: the list reads these on every redraw, and spotting JSON parses the whole text.
+        let kind: ClipText.Kind
         /// First line(s) for a row.
-        var preview: String {
-            guard let text else { return "Ảnh" }
-            return text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ⏎ ")
+        let preview: String
+
+        init(date: Date, appName: String?, text: String?, image: NSImage?,
+             imageData: Data? = nil, imageType: NSPasteboard.PasteboardType? = nil, pixelSize: CGSize? = nil) {
+            self.date = date
+            self.appName = appName
+            self.text = text
+            self.image = image
+            self.imageData = imageData
+            self.imageType = imageType
+            self.pixelSize = pixelSize
+            kind = text.map(ClipText.kind) ?? .image
+            // A row shows one line; a long copy needn't be scanned whole for it.
+            preview = text.map { String($0.prefix(500)).trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " ⏎ ") } ?? "Ảnh"
         }
     }
 

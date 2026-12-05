@@ -90,6 +90,15 @@ final class NotchController {
                                             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeOnScreen() }
         })
+        // A full-screen app's Space can come up without the panel; put it back in front there.
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.placeOnScreen()
+                self.panel.orderFrontRegardless()
+            }
+        })
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification,
                                             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -226,7 +235,10 @@ final class NotchController {
         let size = NotchLayout.windowSize(notch: model.notchSize)
         let frame = NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: screen.frame.maxY - size.height,
                            width: size.width, height: size.height)
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        guard panel.frame != frame else { return }
+        panel.setFrame(frame, display: true)
+        // Moving onto another display's full-screen Space doesn't show the panel there until reordered.
+        panel.orderFrontRegardless()
     }
 
     /// The closed notch, including its wings, with the camera housing's height.

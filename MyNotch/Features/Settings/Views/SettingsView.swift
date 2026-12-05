@@ -34,7 +34,7 @@ struct SettingsView: View {
     @Default(.hoverDelay) private var hoverDelay
     @Default(.wingMeeting) private var wingMeeting
     @Default(.wingMusic) private var wingMusic
-    @Default(.wingServers) private var wingServers
+    @Default(.wingDevices) private var wingDevices
     @Default(.captureScreenshots) private var captureScreenshots
     @Default(.captureClipboard) private var captureClipboard
     @Default(.shelfAddsDownloads) private var shelfAddsDownloads
@@ -94,6 +94,7 @@ struct SettingsView: View {
         SettingsSection(title: "Phím tắt", symbol: "command") {
             SettingRow(title: "Mở / đóng tai thỏ") { KeyboardShortcuts.Recorder(for: .toggleNotch) }
             SettingRow(title: "Lấy mã màu") { KeyboardShortcuts.Recorder(for: .pickColor) }
+            SettingRow(title: "Chép chữ trong vùng chọn") { KeyboardShortcuts.Recorder(for: .grabText) }
             ForEach(NotchTab.allCases) { tab in
                 SettingRow(title: "Mở \(tab.title)") { KeyboardShortcuts.Recorder(for: .openTab(tab)) }
             }
@@ -124,7 +125,7 @@ struct SettingsView: View {
             Text("Bên trái hiện, theo thứ tự ưu tiên").font(DS.Typography.caption).foregroundStyle(.secondary)
             SettingRow(title: "Cuộc họp còn ≤ 15 phút") { toggle($wingMeeting) }
             SettingRow(title: "Nhạc đang phát") { toggle($wingMusic) }
-            SettingRow(title: "Số dev server đang chạy") { toggle($wingServers) }
+            SettingRow(title: "Pin thiết bị Bluetooth") { toggle($wingDevices) }
             SettingRow(title: "Báo sạc, pin yếu, mất mạng") { toggle($systemAlerts) }
         }
     }

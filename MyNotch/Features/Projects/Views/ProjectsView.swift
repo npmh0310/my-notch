@@ -30,6 +30,7 @@ struct ProjectsView: View {
                                       onOpened: onOpen, onBack: {})
                         .id(project.id)
                 }
+                .modifier(ProjectFileDrop(path: project.path))
             } else {
                 NotchEmptyState(symbol: "folder", text: "Chọn một project để xem git, server đang chạy và cách mở.")
             }
@@ -114,6 +115,7 @@ struct ProjectsView: View {
                            onOpen: { open(at: index) }, onShow: { selection = index },
                            onPin: { store.togglePin(project) }, onHide: { store.toggleHidden(project) })
                     .id(project.id)
+                    .modifier(ProjectFileDrop(path: project.path))
             }
         }
     }
@@ -216,6 +218,59 @@ struct ProjectsView: View {
     }
 }
 
+/// The same file target on a project row and its detail pane.
+private struct ProjectFileDrop: ViewModifier {
+    let path: String
+    @State private var isTargeted = false
+    @State private var error: String?
+    @State private var copied = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: DS.Radius.control)
+                        .strokeBorder(DS.Palette.accent, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if copied {
+                    Text("Đã chép file")
+                        .font(DS.Typography.caption)
+                        .padding(DS.Space.s)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.control))
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+                Task {
+                    do {
+                        try await Task.detached {
+                            for url in urls { try ProjectsStore.copyFile(url, into: path) }
+                        }.value
+                        copied = true
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+                return true
+            } isTargeted: { isTargeted = $0 }
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+            .alert("Không chép được file", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("Đóng", role: .cancel) { error = nil }
+            } message: {
+                Text(error ?? "")
+            }
+    }
+}
+
 private struct ProjectRow: View {
     let project: Project
     let isSelected: Bool
@@ -258,9 +313,10 @@ private struct ProjectRow: View {
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .onTapGesture(count: 2) { Launcher.revealInFinder(project.path) }
         .onTapGesture(perform: onShow)
         .clickableCursor()
-        .help(project.path)
+        .help("\(project.path) · Nháy đúp để mở Finder")
     }
 
     /// "madison · 2m ago", "start-up/tium-power · 3d ago".

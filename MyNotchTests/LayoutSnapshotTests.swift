@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import SwiftUI
 import XCTest
 @testable import MyNotch
@@ -64,6 +65,44 @@ nonisolated final class LayoutSnapshotTests: XCTestCase {
             todos: TodoCard(store: todos))
             .frame(height: NotchLayout.bodyHeight))
 
+        let reminderSuiteName = "MyNotchCalendarSnapshots-\(UUID().uuidString)"
+        let reminderSuite = try XCTUnwrap(UserDefaults(suiteName: reminderSuiteName))
+        defer { reminderSuite.removePersistentDomain(forName: reminderSuiteName) }
+        let reminderKey = Defaults.Key<[CalendarReminder]>("reminders", default: [], suite: reminderSuite)
+        let calendarDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 11, day: 19))!
+        render("calendar-six-weeks", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+               CalendarCard(date: calendarDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+
+        let leapDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2023, month: 3, day: 22))!
+        render("calendar-leap-month", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+               CalendarCard(date: leapDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+
+        Defaults[reminderKey] = [
+            CalendarReminder(text: "Gửi bản thiết kế cho khách hàng", date: calendarDate.addingTimeInterval(9 * 3600)),
+            CalendarReminder(text: "Đặt lịch khám", date: calendarDate.addingTimeInterval(15 * 3600)),
+            CalendarReminder(text: "Đọc tài liệu", date: calendarDate.addingTimeInterval(8 * 3600), isDone: true)
+        ]
+        render("calendar-reminders", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+               CalendarCard(date: calendarDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+
+        let vegetarianDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 11, day: 23))!
+        render("calendar-vegetarian", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+               CalendarCard(date: vegetarianDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+
+        // Process-only override: stress larger text without changing the user's saved setting.
+        do {
+            let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+            defer { UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
+            var largeText = arguments
+            largeText["textSize"] = TextSize.large.rawValue
+            UserDefaults.standard.setVolatileDomain(largeText, forName: UserDefaults.argumentDomain)
+            XCTAssertEqual(Defaults[.textSize], .large)
+            render("calendar-vegetarian-large-text", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+                   CalendarCard(date: vegetarianDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+            render("calendar-reminders-large-text", width: NotchLayout.bodyWidth + 2 * NotchLayout.padding,
+                   CalendarCard(date: calendarDate, remindersKey: reminderKey).frame(height: NotchLayout.bodyHeight))
+        }
+
         // The whole open notch per tab: header and body must not move between tabs.
         let model = NotchModel()
         model.notchSize = notch
@@ -92,7 +131,7 @@ nonisolated final class LayoutSnapshotTests: XCTestCase {
         wings("collapsed-3-music", left: .music(art), rings: rings)
         wings("collapsed-4-music-loading", left: .music(nil), rings: nil)
         wings("collapsed-5-meeting", left: .meeting("5p"), rings: rings)
-        wings("collapsed-6-servers", left: .servers(3), rings: rings)
+        wings("collapsed-6-device", left: .device(ConnectedDevice(name: "AirPods", kind: "Headphones", battery: "T 80% · P 75%", percent: 75)), rings: rings)
         wings("collapsed-7-pill-no-notch", left: .music(art), rings: rings, size: CGSize(width: 200, height: 25))
 
         let iTerm = NSWorkspace.shared.icon(forFile: "/Applications/iTerm.app")

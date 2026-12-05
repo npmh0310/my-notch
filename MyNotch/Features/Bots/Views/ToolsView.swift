@@ -5,6 +5,7 @@ import SwiftUI
 struct ToolsView: View {
     let claudeMem: ClaudeMemStore
     let bots: BotsStore
+    let devices: ConnectedDevicesStore
     let keepAwake: KeepAwake
     let colorPicker: ColorPickerTool
     let timer: TimerTool
@@ -72,6 +73,7 @@ struct ToolsView: View {
                                   isSelected: picked == .bot(bot.id)) { detail = .bot(bot.id) }
                 }
             }
+            ConnectedDevicesList(store: devices)
         }
     }
 

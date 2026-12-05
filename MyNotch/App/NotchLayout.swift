@@ -55,7 +55,7 @@ struct NotchRail<Footer: View>: View {
     @ViewBuilder let footer: Footer
 
     var body: some View {
-        VStack(spacing: DS.Space.xs) {
+        VStack(spacing: DS.Space.xxs) {
             ForEach(Array(NotchTab.bar.enumerated()), id: \.element) { index, tab in
                 if tab == NotchTab.firstDevTab {
                     Capsule().fill(Color.white.opacity(0.12)).frame(width: 18, height: 1).padding(.vertical, 3)
