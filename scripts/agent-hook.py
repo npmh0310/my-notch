@@ -28,8 +28,7 @@ SHELL_TOKEN = re.compile(
 )
 READ_COMMANDS = {"cat", "ls", "rg", "grep", "ps", "head", "tail", "echo", "printf"}
 DANGER_COMMANDS = {"sudo", "doas", "brew", "pip", "pip3", "npx", "deploy", "flyctl", "vercel",
-                   "kubectl", "terraform", "psql", "mysql", "sqlite3", "mongosh", "redis-cli",
-                   "kill", "killall", "pkill"}
+                   "kubectl", "terraform", "psql", "mysql", "sqlite3", "mongosh", "redis-cli"}
 PACKAGE_ACTIONS = {"i", "in", "ins", "inst", "insta", "instal", "install", "ci", "add",
                    "update", "upgrade", "uninstall", "remove", "exec", "dlx", "publish"}
 SHELL_WRAPPERS = {"sh", "bash", "zsh", "fish", "env", "eval", "exec", "command", "source", ".", "xargs",
@@ -109,6 +108,30 @@ def curl_level(args, local):
     return "danger", "Truy cập mạng ngoài localhost"
 
 
+def unwrap(words):
+    """Drop shell keywords and wrappers that only run the next command, so the command itself is judged."""
+    while words:
+        head, rest = os.path.basename(words[0]), words[1:]
+        if head in {"do", "then", "else", "elif", "if", "while", "until", "!", "time", "nohup"}:
+            words = rest
+        elif head in {"timeout", "gtimeout"}:
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in {"-s", "-k", "--signal", "--kill-after"} else rest[1:]
+            words = rest[1:]  # the duration
+        elif head == "nice":
+            words = rest[2:] if rest[:1] == ["-n"] else rest[1:] if rest and rest[0].startswith("-") else rest
+        elif head == "caffeinate":
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in {"-t", "-w"} else rest[1:]
+            words = rest
+        else:
+            break
+    return words
+
+
+SED_WRITES = re.compile(r"(?:^|[;\n{}])\s*[0-9,$]*\s*[wWe](?:\s|$)|s(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[gpiIm0-9]*[we]")
+
+
 def command_level(words, cwd, roots):
     name, *args = words
     tool = os.path.basename(name)
@@ -116,6 +139,48 @@ def command_level(words, cwd, roots):
     action = args[0] if args else ""
     if tool in DANGER_COMMANDS or re.fullmatch(r"pip[23]?\.\d+", tool):
         return "danger", f"Lệnh cần duyệt: {tool}"
+    if tool in {"for", "select"}:
+        return "safe", "Đầu vòng lặp (lệnh bên trong được xét riêng)"
+    if tool in {"done", "fi"} and not args:
+        return "safe", "Kết thúc khối lệnh"
+    if tool in {"bash", "sh", "zsh"} and action and not action.startswith("-"):
+        if local(action) and Path(cwd, action).is_file():
+            return "safe", "Chạy script trong worktree/thư mục tạm"
+        return "danger", "Script ngoài worktree/thư mục tạm hoặc không xác định"
+    if tool == "kill":
+        # 0 is the caller's own process group, -1 every process the user owns.
+        if any(arg in {"0", "-0", "-1", "1"} for arg in args):
+            return "danger", "kill nhắm cả nhóm hoặc mọi tiến trình"
+        return "safe", "Dừng tiến trình theo PID"
+    if tool in {"pkill", "killall"}:
+        targets = [arg for arg in args if not arg.startswith("-")]
+        if not targets or any(len(t) < 3 or re.fullmatch(r"[.*^$\\]+", t) for t in targets) or {"-u", "-U"} & set(args):
+            return "danger", f"{tool} có thể dừng quá nhiều tiến trình"
+        return "safe", "Dừng tiến trình theo tên"
+    if tool == "sed" and any(arg.startswith("-i") or arg.startswith("--in-place") for arg in args):
+        scripts, files, rest = [], [], iter(args)
+        for arg in rest:
+            if arg in {"-e", "--expression"}:
+                scripts.append(next(rest, ""))
+            elif arg in {"-f", "--file"} or arg.startswith("--file="):
+                return "danger", "sed đọc script từ file"
+            elif arg == "-i" and not scripts:
+                suffix = next(rest, "")
+                if suffix in {"-e", "--expression"}:
+                    scripts.append(next(rest, ""))
+                elif suffix.startswith("-"):
+                    return "danger", "Tham số sed cần duyệt"
+                elif suffix and not suffix.startswith("."):
+                    scripts.append(suffix)  # GNU sed: -i takes no suffix, this is the script
+            elif arg.startswith("-"):
+                continue  # -i.bak, -E, -n: the backup suffix stays next to the file
+            elif not scripts:
+                scripts.append(arg)
+            else:
+                files.append(arg)
+        if files and all(map(local, files)) and not any(SED_WRITES.search(s) for s in scripts):
+            return "safe", "Sửa file trong worktree/thư mục tạm"
+        return "danger", "Thao tác ghi file cần duyệt"
     if tool in SHELL_WRAPPERS or re.match(r"^[A-Za-z_]\w*=", name):
         return "danger", "Lệnh có thể chạy một lệnh shell khác"
     if tool == "git":
@@ -261,7 +326,9 @@ def classify(command, cwd):
             if not re.fullmatch(r"\d*>&\d+", token):
                 redirect = token
         elif kind == "op":
+            words = unwrap(words)
             if not words:
+                dynamic = False
                 continue
             level, reason = command_level(words, cwd, roots)
             if level == "danger":

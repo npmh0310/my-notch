@@ -217,12 +217,17 @@ seed_rules = "git push\ncurl https://x\nrm -rf /var/empty\ntime git push\nTRACE=
 rules.write_text(seed_rules)
 script_file = root / "script.py"
 script_file.touch()
+(root / "run.sh").touch()
 (root / "out-link").symlink_to("/var/empty")
 for command in ("git status && rg x | head", "git diff; git log\nls", "npm test", "npm run check",
                 "make test", "xcodebuild test", "curl -sS http://localhost:3100/health",
                 "open -R file", "tmux capture-pane -p -t @35 -S -12; ls -l /tmp", "tmux list-windows -t factory",
                 "curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/", 'printf "%s\\n" "a | b" > "$TMPDIR/output"',
-                "cat < input > output 2>&1", "python3 script.py", "node script.py", "rm -rf scratch",
+                "cat < input > output 2>&1", "python3 script.py", "bash run.sh", "sh run.sh x",
+                "for w in a b; do git status; done", "for w in a b\ndo\n  rm -rf scratch\ndone",
+                "if git diff --quiet; then echo ok; else echo no; fi", "timeout 30 npm test", "nohup make test",
+                "sed -i '' 's/a/b/g' file.txt", "sed -i.bak -e 's/the end/x/' file.txt", "sed -i -e 's/a/b/' file.txt", "kill 1234",
+                "kill -9 1234 5678", "pkill -x MyNotch", "killall node", "node script.py", "rm -rf scratch",
                 '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --screenshot=shot.png'):
     manual(command, "allow")
 manual("scripts/gate.sh hook", "allow", workdir=str(Path(sys.argv[1]).resolve().parents[1]))
@@ -234,7 +239,10 @@ manual("tmux send-keys -t @35 y Enter", None)
 for command in ("rm -rf /var/empty", "git push", "curl https://x", "git status && sudo true",
                 "rg --pre=helper x | head", "git -C . reset --hard", "curl -sSL http://localhost/",
                 "npm install", "wget https://x", 'echo "$(git push)"', "cat x > out-link/result",
-                "time git push", "TRACE=1 git push"):
+                "time git push", "TRACE=1 git push", "for w in a; do git push; done", "timeout 5 rm -rf /var/empty",
+                "bash /var/empty/x.sh", "bash -c 'git status'", "sed -i '' 's/a/b/' /etc/hosts",
+                "sed -i '' 's/a/b/w /var/empty/x' file.txt", "sed -i '' -f cmds file.txt", "sed -i -e 's/a/b/' /etc/hosts", "kill -9 -1", "kill 0",
+                "pkill -f .", "pkill -u other node", "killall a"):
     manual(command, None)
     worker(command, "danger", "deny", "deny")
 
