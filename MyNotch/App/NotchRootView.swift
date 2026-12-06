@@ -112,7 +112,13 @@ struct NotchRootView: View {
             ToolsView(claudeMem: dev.claudeMem, bots: dev.bots, devices: dev.devices, keepAwake: keepAwake, colorPicker: colorPicker,
                       timer: timer, keyboardLock: keyboardLock, copy: { clipboard.copyText($0) })
         case .agents:
-            AgentsView(tree: dev.agents.tree, accountNames: dev.agents.accountNames)
+            AgentsView(projects: dev.agents.projects, liveDispatches: dev.agents.dispatches.filter(\.isLive).count,
+                       maxWorkers: dev.agents.maxWorkers, quota: dev.aiUsage.snapshots.compactMapValues(\.headline),
+                       accountNames: dev.agents.accountNames, onOpen: dev.agents.openTerminal(for:), onDecide: dev.agents.decide,
+                       onOpenFactory: FactoryWindowController.isEnabled ? { [agents = dev.agents] in
+                           onClose()
+                           FactoryWindowController.shared.show(store: agents)
+                       } : nil)
         case .projects:
             ProjectsView(store: dev.projects, ports: dev.ports, onOpen: onClose)
         case .settings:

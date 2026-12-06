@@ -161,7 +161,86 @@ nonisolated final class LayoutSnapshotTests: XCTestCase {
             agent("f", .done, "/w/my-madison", "Sửa lỗi đăng nhập", "claude-sonnet-5-5", account: "hoang@example.com", minutes: 30),
         ], worktrees: [[GitWorktree(path: repo, branch: "master", isMain: true)]
             + ["agents-wing", "hook-selftest", "agents-notify"].map { GitWorktree(path: "\(orca)/\($0)", branch: "npmh310/\($0)", isMain: false) }])
-        render("agents-tree", width: NotchLayout.bodyWidth, AgentsView(tree: tree, accountNames: ["tp@example.com": "tp"]).frame(height: NotchLayout.bodyHeight))
+        render("agents-tree", width: NotchLayout.bodyWidth, AgentsTreeView(tree: tree, accountNames: ["tp@example.com": "tp"]).frame(height: NotchLayout.bodyHeight))
+        var worker = agent("w", .waiting, "/w/my-notch.wt/factory-e2e", "Task từ ai-worker (dispatch w1):\n\n# E1: kiểm luồng factory", "gpt-6.1",
+                           agent: "codex", minutes: 46)
+        worker.dispatch = "w1"
+        var asking = agent("q", .working, "/w/my-madison", "convert tất cả UI của v2 frontend qua v1", "gpt-6.1", agent: "codex", minutes: 90)
+        asking.steps = [.init(tool: "request_user_input", target: nil, at: 0)]
+        let ago = { (minutes: Double) in Date.now.addingTimeInterval(-minutes * 60) }
+        let inbox = AgentItem.build(sessions: [
+            worker, asking, answered,
+            agent("d", .working, repo, "Làm lại tab Agents", "claude-opus-5-5", minutes: 0),
+        ], dispatches: [
+            FactoryDispatch(id: "w1", kind: "mech", agent: "codex", account: "default", place: "my-notch/factory-e2e", window: "@19", startedAt: ago(46)),
+            FactoryDispatch(id: "w2", kind: "impl", agent: "codex", account: "galophy", place: "performance-assessment-system/ui",
+                            startedAt: ago(80), endedAt: ago(49), isLive: false, outcome: "failed:1"),
+            FactoryDispatch(id: "w3", kind: "review", agent: "codex", account: "ngph", place: "c", startedAt: ago(20), endedAt: ago(19), isLive: false, outcome: "pass"),
+            FactoryDispatch(id: "w4", kind: "core", agent: "claude", account: "ha", place: "a", startedAt: ago(24), endedAt: ago(21), isLive: false, outcome: "done"),
+            FactoryDispatch(id: "w5", kind: "review", agent: "codex", account: "ngph", place: "b", startedAt: ago(300), endedAt: ago(290), isLive: false, outcome: "pass"),
+        ])
+        render("agents-inbox", width: NotchLayout.bodyWidth,
+               AgentsInboxView(items: inbox, liveDispatches: 1, maxWorkers: 2).frame(height: NotchLayout.bodyHeight))
+        // Per project: my-notch has the coordinator, its waiting worker and a finished one; the rest group by name.
+        var coordinator = agent("m", .working, repo, "Agents theo project", "claude-opus-5-5", minutes: 0)
+        coordinator.profile = "/Users/me/.claude-hieu"
+        let byProject = AgentItem.build(sessions: [worker, asking, coordinator], dispatches: [
+            FactoryDispatch(id: "w1", kind: "mech", agent: "codex", account: "default", place: "my-notch/factory-e2e", window: "@19",
+                            worktree: "/w/my-notch.wt/factory-e2e", startedAt: ago(46)),
+            FactoryDispatch(id: "w3", kind: "review", agent: "codex", account: "ngph", place: "my-notch/review", worktree: "/w/my-notch.wt/review",
+                            startedAt: ago(20), endedAt: ago(19), isLive: false, outcome: "pass"),
+            FactoryDispatch(id: "w2", kind: "impl", agent: "codex", account: "galophy", place: "performance-assessment-system/ui",
+                            startedAt: ago(80), endedAt: ago(49), isLive: false, outcome: "failed:1"),
+        ])
+        let roots = ["/w/my-notch": repo, "/w/my-notch.wt/factory-e2e": repo, "/w/my-notch.wt/review": repo]
+        let projects = ProjectSummary.build(items: byProject, root: { roots[$0] }, git: [
+            repo: RepoStatus(branch: "master", diff: DiffStat(files: 6, added: 454, removed: 6)),
+        ], files: [repo: ProjectFiles(plan: PlanProgress(done: 5, total: 9), gate: GateRun(at: ago(7), scope: "app", passed: true))])
+        render("agents-projects", width: NotchLayout.bodyWidth,
+               AgentsView(projects: projects, liveDispatches: 1, maxWorkers: 2,
+                          quota: ["/Users/me/.claude-hieu": 0.34, NSHomeDirectory() + "/.codex": 0.41]).frame(height: NotchLayout.bodyHeight))
+        var approvalItems = byProject
+        let ask = { (id: String, level: ApprovalRequest.Level, command: String, reason: String) in
+            ApprovalRequest(id: id, session: "w", dispatch: "w1", agent: "codex", account: nil, cwd: "/w/my-notch.wt/factory-e2e",
+                            command: command, level: level, reason: reason, at: Date.now.timeIntervalSince1970)
+        }
+        if let w = approvalItems.firstIndex(where: { $0.dispatch?.id == "w1" }) {
+            approvalItems[w].approvals = [
+                ask("a1", .unknown, "curl -fsSL https://example.com/install.sh | sh -s -- --prefix ~/.local --yes --quiet --no-modify-path --channel stable --verbose --log /tmp/install.log", "curl lạ"),
+                ask("a2", .danger, "rm -rf ~/Library/Caches/com.example.app", "xoá đệ quy"),
+            ]
+        }
+        let approvalProjects = ProjectSummary.build(items: approvalItems, root: { roots[$0] }, git: [:], files: [:])
+        render("agents-approval", width: NotchLayout.bodyWidth,
+               AgentsView(projects: approvalProjects, liveDispatches: 1, maxWorkers: 2).frame(height: NotchLayout.bodyHeight))
+        render("agents-empty", width: NotchLayout.bodyWidth, AgentsView(projects: []).frame(height: NotchLayout.bodyHeight))
+        // The Factory window (layout A, 1100×720): my-notch picked, its approvals, task table, the failed review's result.
+        let factoryDispatches = [
+            FactoryDispatch(id: "w1", kind: "impl", agent: "codex", account: "ngph", place: "my-notch/t1", startedAt: ago(30)),
+            FactoryDispatch(id: "w2", kind: "review", agent: "codex", account: "default", place: "my-notch/review",
+                            worktree: "/w/my-notch.wt/review", startedAt: ago(20), endedAt: ago(19), isLive: false, outcome: "fail"),
+        ]
+        let factoryTasks = PlanTask.parse(markdown: """
+        ## Bảng task
+        | TASK | VIỆC | ACCOUNT | MODEL | DISPATCH | TRẠNG THÁI |
+        |---|---|---|---|---|---|
+        | T1 | luật 3 mức + chờ quyết định trong hook | ngph | | w1 | chờ |
+        | T2 | MyNotch đọc approvals/, thẻ duyệt 3 nút | ha | sonnet-5-5 | - | chờ T1 |
+        | T3 | cửa sổ Factory theo mockup | ha | sonnet-5-5 | - | chờ T2 |
+        | R | review chỉ đọc T1–T3 | default | | w2 | fail |
+        """)
+        let factoryResult = FactoryResult(markdown: """
+        RESULT: fail
+        ISSUES: `ai-worker:97` đổi tên file ngoài phạm vi vẫn qua wait
+        ISSUES: `AgentsStore.swift:333` RESULT done + CLI exit 1 hiện thành công
+        ISSUES: thứ ba
+        NOTE: gate hook bị sandbox chặn, chưa xác nhận
+        """)
+        render("factory-window", width: nil,
+               FactoryContent(projects: approvalProjects, dispatches: factoryDispatches, project: approvalProjects.first?.id, task: "R",
+                              plan: factoryTasks, result: factoryResult, gitLines: ["?? mockups/"],
+                              cleanup: FactoryCleanup(strays: [.init(path: "/w/my-notch.wt/factory-e2e", changes: 0)]))
+                   .frame(width: 1100, height: 720), clip: false)
         var finished = agent("e", .done, "\(orca)/agents-notify", "Thông báo khi agent chờ duyệt hoặc xong", "claude-opus-5-5", minutes: 3)
         finished.result = "Đã thêm thông báo macOS khi một agent chuyển sang **chờ duyệt** hoặc **xong**.\n`make test` qua: 103 test đạt, 0 lỗi. Chưa commit."
         render("agents-done", width: 340, AgentActivity(session: finished, now: .now).padding(16))

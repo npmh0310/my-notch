@@ -25,6 +25,13 @@ enum Launcher {
     static func open(_ path: String, inApp bundleID: String) { open(path, withFirstOf: [bundleID]) }
     static func openInTerminal(_ path: String) { open(path, withFirstOf: terminals) }
 
+    /// Brings the terminal forward without opening anything in it; iTerm2 first, as it shows the
+    /// factory's tmux windows as tabs (`tmux -CC`).
+    static func activateTerminal() {
+        guard let app = (["com.googlecode.iterm2"] + terminals).lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first else { return }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     static func revealInFinder(_ path: String) {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
     }

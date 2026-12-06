@@ -1,3 +1,7 @@
 build/
 MyNotch.xcodeproj/
 .DS_Store
+
+# Output của công cụ review (taste-skill), không thuộc code
+.taste-skill/
+*-workflow-review.html

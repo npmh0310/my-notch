@@ -1,12 +1,17 @@
 import SwiftUI
 
-/// Agents tab: projects on the left with how many agents are in each state and the accounts they use;
-/// the picked project's tree on the right, laid out like Orca's sidebar (main checkout as a card,
-/// its worktrees nested inside, each listing its agents).
-struct AgentsView: View {
+/// The Agents tab before the inbox (AgentsView): projects on the left, the picked project's worktree tree
+/// on the right, the Factory card above. Kept, unused, in case the tree view comes back.
+struct AgentsTreeView: View {
     let tree: [RepoNode]
     /// Email → account name ("tp"), from the AI tab's Claude accounts.
     var accountNames: [String: String] = [:]
+    /// ai-worker dispatches, running first; the Factory card hides when there are none.
+    var dispatches: [FactoryDispatch] = []
+    var maxWorkers = 2
+    /// The hook session of a dispatch's worker.
+    var sessionOf: (FactoryDispatch) -> AgentSession? = { _ in nil }
+    var onFocus: (FactoryDispatch) -> Void = { _ in }
 
     @State private var selection: RepoNode.ID?
     /// Worktree paths whose agent list the user folded.
@@ -20,6 +25,21 @@ struct AgentsView: View {
     }
 
     var body: some View {
+        VStack(spacing: DS.Space.s) {
+            if !dispatches.isEmpty {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    FactoryCard(dispatches: dispatches, maxWorkers: maxWorkers, now: context.date, sessionOf: sessionOf, onFocus: onFocus)
+                }
+            }
+            if tree.isEmpty && !dispatches.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                sessionsBody
+            }
+        }
+    }
+
+    @ViewBuilder private var sessionsBody: some View {
         if tree.isEmpty {
             EmptyState(symbol: "terminal", title: "Chưa có agent nào chạy",
                        message: "Mở Claude Code hoặc Codex (trong terminal hoặc qua ai-worker). Chưa thấy thì chạy “make hooks” trong repo MyNotch rồi mở lại agent.")
@@ -233,6 +253,96 @@ private struct AgentLine: View {
                 .foregroundStyle(.secondary).lineLimit(1)
         } else if session.isBusy {
             Text("Đang suy nghĩ…").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// FACTORY  1/2 slot
+/// ◐ impl  codex:ngph  my-notch/export  2m  chờ duyệt  ↗
+/// ✓ review  codex:default  my-notch  12m  pass
+/// Running dispatches first; ended ones (last 2 hours) after, at most `limit` rows in all.
+private struct FactoryCard: View {
+    let dispatches: [FactoryDispatch]
+    let maxWorkers: Int
+    let now: Date
+    let sessionOf: (FactoryDispatch) -> AgentSession?
+    let onFocus: (FactoryDispatch) -> Void
+
+    private let limit = 4
+    private var liveCount: Int { dispatches.filter(\.isLive).count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: DS.Space.s) {
+                Text("Factory").font(DS.Typography.bodyMedium)
+                Text("\(liveCount)/\(maxWorkers) slot").font(DS.Typography.caption).monospacedDigit()
+                    .foregroundStyle(liveCount >= maxWorkers ? DS.Palette.warning : .secondary)
+                Spacer()
+                if dispatches.count > limit {
+                    Text("+\(dispatches.count - limit) cũ hơn").font(DS.Typography.caption).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 6)
+            ForEach(dispatches.prefix(limit)) { dispatch in
+                DispatchLine(dispatch: dispatch, session: sessionOf(dispatch), now: now) { onFocus(dispatch) }
+            }
+        }
+        .padding(DS.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+    }
+}
+
+private struct DispatchLine: View {
+    let dispatch: FactoryDispatch
+    let session: AgentSession?
+    let now: Date
+    let onFocus: () -> Void
+
+    @State private var isHovered = false
+
+    private var state: AgentSession.State { dispatch.state(session: session) }
+    private var canFocus: Bool { dispatch.isLive && dispatch.window != nil }
+
+    var body: some View {
+        Button(action: onFocus) {
+            HStack(spacing: DS.Space.xs) {
+                Image(systemName: state.symbol).foregroundStyle(state.color).frame(width: 14)
+                Text(dispatch.kind).font(DS.Typography.mono).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
+                Text("\(dispatch.agent):\(dispatch.account)").lineLimit(1).fixedSize()
+                Text(dispatch.place).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: DS.Space.xs)
+                status
+                Text(RelativeTime.shortDuration(now.timeIntervalSince(dispatch.startedAt)))
+                    .monospacedDigit().foregroundStyle(.tertiary).fixedSize()
+                Image(systemName: "arrow.up.forward.square").foregroundStyle(.secondary).opacity(canFocus ? 1 : 0)
+            }
+            .font(DS.Typography.caption)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isHovered && canFocus ? DS.Palette.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canFocus)
+        .clickableCursor()
+        .onHover { isHovered = $0 }
+        .help(canFocus ? "Mở window tmux của \(dispatch.id)" : "\(dispatch.id) · \(dispatch.model)")
+    }
+
+    /// chờ duyệt / the step it is on / what it reported / how it ended.
+    @ViewBuilder private var status: some View {
+        if state == .waiting {
+            StatusBadge(text: "chờ duyệt", tint: DS.Palette.warning)
+        } else if dispatch.isLive, let outcome = dispatch.outcome {
+            Text("báo \(outcome)").foregroundStyle(dispatch.succeeded ? DS.Palette.success : DS.Palette.danger).fixedSize()
+        } else if dispatch.isLive, let step = session?.currentStep {
+            Text(step.target ?? step.tool).font(step.isCommand ? DS.Typography.monoSmall : DS.Typography.caption)
+                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180, alignment: .trailing)
+        } else if dispatch.isLive {
+            Text("đang làm").foregroundStyle(.secondary)
+        } else {
+            Text(dispatch.outcome ?? "—").foregroundStyle(state.color).fixedSize()
         }
     }
 }

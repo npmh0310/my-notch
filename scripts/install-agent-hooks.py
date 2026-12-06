@@ -41,7 +41,8 @@ def patch(path, agent, events, remove):
     if not remove:
         command = f'/usr/bin/python3 "{HOOK}" {agent} "$PPID"'
         for event in events:
-            hooks.setdefault(event, []).append({"hooks": [{"type": "command", "command": command, "timeout": 5}]})
+            timeout = 610 if event == "PermissionRequest" else 5
+            hooks.setdefault(event, []).append({"hooks": [{"type": "command", "command": command, "timeout": timeout}]})
     write(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
     print(("Removed from " if remove else "Hooked ") + path)
 
@@ -95,6 +96,16 @@ def main():
         dirs = codex_dirs if os.path.basename(folder).startswith(".codex") else claude_dirs
         if folder not in dirs:
             dirs.append(folder)
+    # Profiles hooked before (~/.claude-hieu, ~/.codex-ngph) stay in step: a new hook or timeout reaches them too.
+    for name in sorted(os.listdir(HOME)):
+        folder = os.path.join(HOME, name)
+        for prefix, dirs, config in ((".claude-", claude_dirs, "settings.json"), (".codex-", codex_dirs, "hooks.json")):
+            try:
+                hooked = name.startswith(prefix) and MARK in open(os.path.join(folder, config)).read()
+            except OSError:
+                hooked = False
+            if hooked and folder not in dirs:
+                dirs.append(folder)
     if not remove:
         os.makedirs(os.path.dirname(HOOK), exist_ok=True)
         shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-hook.py"), HOOK)

@@ -4,6 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export MYNOTCH_AGENTS_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$MYNOTCH_AGENTS_DIR"' EXIT
+export AI_APPROVE_ALLOW="$MYNOTCH_AGENTS_DIR/approve-allow.txt"
+export CLAUDE_CONFIG_DIR="$MYNOTCH_AGENTS_DIR/claude-home" CODEX_HOME="$MYNOTCH_AGENTS_DIR/codex-home"
+unset AI_DISPATCH AI_KIND
 STATE_FILE="$MYNOTCH_AGENTS_DIR/claude-hook-selftest.json"
 
 assert_state() {
@@ -89,7 +92,6 @@ assert state["result"] == "Xong.\n**103** test đạt", state["result"]
 print("result kept with line breaks")' "$STATE_FILE"
 
 # Account: Claude reads $CLAUDE_CONFIG_DIR/.claude.json, Codex decodes the id_token in $CODEX_HOME/auth.json.
-export CLAUDE_CONFIG_DIR="$MYNOTCH_AGENTS_DIR/claude-home" CODEX_HOME="$MYNOTCH_AGENTS_DIR/codex-home"
 mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"
 printf '%s\n' '{"oauthAccount":{"emailAddress":"tp@example.com"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 /usr/bin/python3 -c 'import base64, json, sys
@@ -108,6 +110,11 @@ assert_account "$STATE_FILE" tp@example.com
 printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"SessionStart"}' |
     /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" codex "$$"
 assert_account "$MYNOTCH_AGENTS_DIR/codex-hook-selftest.json" hoang@example.com
+# The profile dir names the account for ai-worker and the AI tab's quota.
+/usr/bin/python3 -c 'import json, os, sys
+got = json.load(open(sys.argv[1])).get("profile")
+assert got == os.path.abspath(sys.argv[2]), f"profile: expected {sys.argv[2]}, got {got}"
+print("profile:", got)' "$MYNOTCH_AGENTS_DIR/codex-hook-selftest.json" "$CODEX_HOME"
 # An unreadable config keeps the account already recorded.
 rm "$CLAUDE_CONFIG_DIR/.claude.json"
 printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"UserPromptSubmit","prompt":"y"}' |
@@ -129,6 +136,143 @@ printf '%s\n' '{"session_id":"hook-selftest","hook_event_name":"SessionStart"}' 
     env -u AI_KIND -u AI_DISPATCH /usr/bin/python3 "$SCRIPT_DIR/agent-hook.py" claude "$$"
 assert_worker "" ""
 
+/usr/bin/python3 - "$SCRIPT_DIR/agent-hook.py" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(os.environ["MYNOTCH_AGENTS_DIR"])
+approvals = root / "approvals"
+rules = Path(os.environ["AI_APPROVE_ALLOW"])
+pgrep = root / "pgrep"
+pgrep.write_text('#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = -x ] && [ "$2" = MyNotch ]'
+                 ' && [ "$MYNOTCH_TEST_RUNNING" = 1 ]\n')
+pgrep.chmod(0o700)
+env = dict(os.environ, PATH=str(root) + ":" + os.environ["PATH"], TMPDIR=str(root),
+           MYNOTCH_TEST_RUNNING="1", MYNOTCH_APPROVAL_WAIT="4")
+script = [sys.executable, sys.argv[1], "codex"]
+
+
+def payload(command, **tool_input):
+    return json.dumps({
+        "session_id": "hook-selftest", "hook_event_name": "PermissionRequest",
+        "cwd": str(root), "tool_name": "Bash", "tool_input": dict(tool_input, command=command),
+    })
+
+
+def assert_response(output, expected):
+    if expected is None:
+        assert output == "", output
+    else:
+        data = json.loads(output)["hookSpecificOutput"]
+        assert data["hookEventName"] == "PermissionRequest", data
+        assert data["decision"]["behavior"] == expected and data["decision"]["message"], data
+
+
+def manual(command, expected, **tool_input):
+    run = subprocess.run(script, input=payload(command, **tool_input), env=env, text=True,
+                         capture_output=True, check=True, timeout=5)
+    assert bool(run.stdout) == (expected is not None), (command, expected, run.stdout, run.stderr)
+    assert_response(run.stdout, expected)
+    assert not list(approvals.glob("*"))
+
+
+def worker(command, level, choice, expected, wait="4"):
+    started = time.monotonic()
+    worker_env = dict(env, AI_DISPATCH="w-selftest", MYNOTCH_APPROVAL_WAIT=wait)
+    with subprocess.Popen(script, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=worker_env, text=True) as process:
+        process.stdin.write(payload(command))
+        process.stdin.close()
+        try:
+            request = None
+            while request is None and time.monotonic() - started < 3 and process.poll() is None:
+                request = next(approvals.glob("*.json"), None)
+                if request is None:
+                    time.sleep(0.02)
+            assert request is not None, f"Missing approval request: {command}"
+            data = json.loads(request.read_text())
+            assert data == dict(id=request.stem, session="hook-selftest", dispatch="w-selftest",
+                                agent="codex", account="hoang@example.com", cwd=str(root),
+                                command=command, level=level, reason=data["reason"], at=data["at"]), data
+            assert data["reason"] and abs(data["at"] - time.time()) < 10, data
+            if choice:
+                tmp = request.with_suffix(".tmp")
+                tmp.write_text(choice)
+                tmp.rename(request.with_suffix(".decision"))
+            assert process.wait(timeout=5) == 0
+            assert_response(process.stdout.read(), expected)
+            assert not list(approvals.glob("*")), list(approvals.glob("*"))
+            if choice is None:
+                assert time.monotonic() - started >= float(wait)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+seed_rules = "git push\ncurl https://x\nrm -rf /var/empty\ntime git push\nTRACE=1 git push\n"
+rules.write_text(seed_rules)
+script_file = root / "script.py"
+script_file.touch()
+(root / "out-link").symlink_to("/var/empty")
+for command in ("git status && rg x | head", "git diff; git log\nls", "npm test", "npm run check",
+                "make test", "xcodebuild test", "curl -sS http://localhost:3100/health",
+                "open -R file", "tmux capture-pane -p -t @35 -S -12; ls -l /tmp", "tmux list-windows -t factory",
+                "curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/", 'printf "%s\\n" "a | b" > "$TMPDIR/output"',
+                "cat < input > output 2>&1", "python3 script.py", "node script.py", "rm -rf scratch",
+                '"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --screenshot=shot.png'):
+    manual(command, "allow")
+manual("scripts/gate.sh hook", "allow", workdir=str(Path(sys.argv[1]).resolve().parents[1]))
+manual("touch relative.txt", None, workdir="/var/empty")
+manual("mystery sync workspace extra", None)
+manual("git status && mystery sync workspace extra", None)
+manual("./git status", None)
+manual("tmux send-keys -t @35 y Enter", None)
+for command in ("rm -rf /var/empty", "git push", "curl https://x", "git status && sudo true",
+                "rg --pre=helper x | head", "git -C . reset --hard", "curl -sSL http://localhost/",
+                "npm install", "wget https://x", 'echo "$(git push)"', "cat x > out-link/result",
+                "time git push", "TRACE=1 git push"):
+    manual(command, None)
+    worker(command, "danger", "deny", "deny")
+
+worker("git push", "danger", "allow", "allow")
+worker("curl https://x", "danger", "always", None)
+assert rules.read_text() == seed_rules
+worker("something new", "unknown", "allow", "allow")
+worker("mystery sync workspace extra", "unknown", "always", "allow")
+assert rules.read_text().splitlines()[-1] == "mystery sync workspace"
+manual("mystery sync workspace again", "allow")
+# A learned prefix never covers a command run or deleted through it (find -exec rm).
+with open(rules, "a") as file:
+    file.write("find . -type\n")
+manual("find . -type f", "allow")
+manual("find . -type f -exec /bin/rm /Users/Shared/victim \\;", None)
+manual("find . -type f -delete", None)
+# A curlrc can redirect even a localhost call.
+curl_home = root / "curl-home"
+curl_home.mkdir()
+(curl_home / ".curlrc").write_text("url = https://example.com\n")
+env["CURL_HOME"] = str(curl_home)
+manual("curl -sS http://localhost:3100/health", None)
+del env["CURL_HOME"]
+manual("mystery sync workspace-other", None)
+manual("mystery sync workspace; git push", None)
+worker("something new", "unknown", "invalid", None)
+worker("something new", "unknown", None, None, wait="1")
+
+run = subprocess.run(script, input=payload("something new"), text=True, capture_output=True,
+                     check=True, timeout=5, env=dict(env, AI_DISPATCH="w-selftest", MYNOTCH_TEST_RUNNING="0"))
+assert_response(run.stdout, None)
+assert not list(approvals.glob("*"))
+run = subprocess.run(script, input=payload("git status"), text=True, capture_output=True,
+                     check=True, timeout=5, env=dict(env, AI_APPROVE_ALLOW=str(root)))
+assert_response(run.stdout, None)
+print("permissions: safe/danger/unknown, allow/deny/always, timeout and CLI fallback")
+PY
+
 # Installer, with HOME inside the temp dir so the real one is never touched.
 FAKE="$MYNOTCH_AGENTS_DIR/install"
 mkdir -p "$FAKE/.codex-x" "$FAKE/.codex"
@@ -144,11 +288,13 @@ import json
 import sys
 
 fake, count = sys.argv[1], int(sys.argv[2])
-for name in (".codex-x/hooks.json", ".claude-x/settings.json"):
+for name in (".codex-x/hooks.json", ".claude-x/settings.json", ".codex/hooks.json", ".claude/settings.json"):
     with open(fake + "/" + name) as file:
-        groups = json.load(file)["hooks"].get("Stop", [])
-    commands = [hook["command"] for group in groups for hook in group["hooks"]]
-    assert sum("MyNotch/agent-hook.py" in c for c in commands) == count, (name, commands)
+        hooks = json.load(file)["hooks"]
+    for event in set(hooks) | {"Stop", "PermissionRequest"}:
+        timeouts = [hook["timeout"] for group in hooks.get(event, []) for hook in group["hooks"]
+                    if "MyNotch/agent-hook.py" in hook["command"]]
+        assert timeouts == [610 if event == "PermissionRequest" else 5] * count, (name, event, timeouts)
 original = open(fake + "/original.toml").read()
 assert open(fake + "/.codex-x/config.toml").read() == original + "\n[features]\nhooks = true\n"
 assert open(fake + "/.codex-x/config.toml.mynotch-backup").read() == original
@@ -157,6 +303,14 @@ print("installer entries per file:", count)
 PY
 }
 install_hooks
+assert_installed 1
+# Without arguments, profiles hooked before are updated too (an old 5 s PermissionRequest timeout becomes 610).
+/usr/bin/python3 -c 'import json, sys
+path = sys.argv[1]; config = json.load(open(path))
+for group in config["hooks"]["PermissionRequest"]:
+    for hook in group["hooks"]: hook["timeout"] = 5
+json.dump(config, open(path, "w"))' "$FAKE/.codex-x/hooks.json"
+HOME="$FAKE" /usr/bin/python3 "$SCRIPT_DIR/install-agent-hooks.py" >/dev/null
 assert_installed 1
 install_hooks
 assert_installed 1
